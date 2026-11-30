@@ -131,8 +131,13 @@ async function getTenantConnection(id: number, kind: "mysql" | "knex"): Promise<
                connection = { pending: undefined!, active: 0, lastUsed: Date.now() };
                const entry = connection;
                entry.pending = new TenantRegistry().requireTenant(id).then(tenant => {
-                    const host = process.env.DB_HOST || tenant.host!;
-                    const port = Number(process.env.DB_PORT || tenant.port!);
+                    const useConfiguredConnection = process.env.NODE_ENV !== "production";
+                    const host = useConfiguredConnection
+                         ? process.env.DB_HOST || tenant.host!
+                         : tenant.host || process.env.DB_HOST!;
+                    const port = useConfiguredConnection
+                         ? Number(process.env.DB_PORT || tenant.port!)
+                         : tenant.port || Number(process.env.DB_PORT!);
                     entry.config = {
                          host,
                          port,

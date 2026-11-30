@@ -111,8 +111,9 @@ describe("bounded tenant pool lifecycle", () => {
      });
 
      it("coalesces registry lookups and lazily creates only the requested API's pool", async () => {
-          vi.stubEnv("DB_HOST", undefined);
-          vi.stubEnv("DB_PORT", undefined);
+          vi.stubEnv("NODE_ENV", "production");
+          vi.stubEnv("DB_HOST", "configured-host");
+          vi.stubEnv("DB_PORT", "2309");
           const instances = await Promise.all(Array.from({ length: 10 }, () => api.KnexConnectionTenant(1)));
           expect(new Set(instances).size).toBe(1);
           expect(mocks.registry).toHaveBeenCalledTimes(1);
@@ -127,6 +128,7 @@ describe("bounded tenant pool lifecycle", () => {
      });
 
      it("uses configured database host and port before registry values", async () => {
+          vi.stubEnv("NODE_ENV", "development");
           vi.stubEnv("DB_HOST", "wsl-host");
           vi.stubEnv("DB_PORT", "2309");
           await api.KnexConnectionTenant(2);
