@@ -111,6 +111,8 @@ describe("bounded tenant pool lifecycle", () => {
      });
 
      it("coalesces registry lookups and lazily creates only the requested API's pool", async () => {
+          vi.stubEnv("DB_HOST", undefined);
+          vi.stubEnv("DB_PORT", undefined);
           const instances = await Promise.all(Array.from({ length: 10 }, () => api.KnexConnectionTenant(1)));
           expect(new Set(instances).size).toBe(1);
           expect(mocks.registry).toHaveBeenCalledTimes(1);
@@ -122,6 +124,17 @@ describe("bounded tenant pool lifecycle", () => {
                database: "registered_1", host: "registry-host", port: 3307, connectionLimit: 5,
           });
           await api.releaseTenantConnection(1);
+     });
+
+     it("uses configured database host and port before registry values", async () => {
+          vi.stubEnv("DB_HOST", "wsl-host");
+          vi.stubEnv("DB_PORT", "2309");
+          await api.KnexConnectionTenant(2);
+
+          const pools = await api.primeTenancyConnector(2);
+
+          expect(pools.config).toMatchObject({ host: "wsl-host", port: 2309 });
+          await api.releaseTenantConnection(2);
      });
 
      it("validates IDs before any registry lookup and preserves lookup errors", async () => {

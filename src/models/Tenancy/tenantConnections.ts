@@ -131,14 +131,16 @@ async function getTenantConnection(id: number, kind: "mysql" | "knex"): Promise<
                connection = { pending: undefined!, active: 0, lastUsed: Date.now() };
                const entry = connection;
                entry.pending = new TenantRegistry().requireTenant(id).then(tenant => {
+                    const host = process.env.DB_HOST || tenant.host!;
+                    const port = Number(process.env.DB_PORT || tenant.port!);
                     entry.config = {
-                         host: tenant.host || process.env.DB_HOST!,
-                         port: tenant.port || Number(process.env.DB_PORT!),
+                         host,
+                         port,
                          user: process.env.DB_USERNAME!,
                          password: process.env.DB_PASSWORD!,
                          database: tenant.databaseName,
                          charsetNumber: UNICODE_CI_PROTOCOL_ID,
-                         ...databaseTlsOptions(tenant.host || process.env.DB_HOST!),
+                         ...databaseTlsOptions(host),
                     };
                }).catch(error => {
                     // A failed old generation must never delete a replacement.
