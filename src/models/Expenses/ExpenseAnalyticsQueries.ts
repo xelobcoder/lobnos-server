@@ -5,7 +5,7 @@ export class ExpenseAnalyticsQueries {
 
   private async scopedConnection() {
     const connection = await KnexConnection(this.tenantId);
-    if (!this.branchid) return connection;
+    if (this.branchid === undefined) return connection;
     if (!Number.isSafeInteger(this.branchid) || this.branchid <= 0) throw new Error('Invalid expense report branch');
     const branch = this.branchid;
     return { raw: (sql: string, bindings: any[]) => connection.raw(
@@ -97,13 +97,13 @@ export class ExpenseAnalyticsQueries {
     `, branchid ? [startDate, endDate, branchid] : [startDate, endDate]);
   }
 
-  async getExpenseTrendsByMerchant(startDate: string, endDate: string) {
+  async getExpenseTrendsByMerchant(startDate: string, endDate: string, branchid?: number, search?: string) {
     const connection = await this.scopedConnection();
     return connection.raw(`
       SELECT
-        em.name AS merchant_name,
+        COALESCE(em.name, 'Unassigned') AS merchant_name,
         DATE(ep.payment_date) AS expense_date,
-        em.id AS merchant_id,
+        COALESCE(em.id, 0) AS merchant_id,
         COALESCE(SUM(ep.amount), 0) AS expenses_paid,
         COUNT(DISTINCT ep.id) AS expense_count
       FROM expensesrecord er
@@ -111,9 +111,16 @@ export class ExpenseAnalyticsQueries {
       LEFT JOIN expense_merchants em ON er.merchant = em.id
       WHERE ep.status = 'Paid' AND ep.is_reversed = 0
         AND DATE(ep.payment_date) BETWEEN ? AND ?
-      GROUP BY em.name
+        ${branchid ? 'AND er.branchid = ?' : ''}
+        ${search?.trim() ? "AND LOWER(COALESCE(em.name, 'Unassigned')) LIKE ?" : ''}
+      GROUP BY em.id, em.name
       ORDER BY expense_date DESC, expenses_paid DESC
-    `, [startDate, endDate]);
+    `, [
+      startDate,
+      endDate,
+      ...(branchid ? [branchid] : []),
+      ...(search?.trim() ? [`%${search.trim().toLowerCase()}%`] : [])
+    ]);
   }
 
   async getHourlyExpenseAnalytics(date: string) {
@@ -226,11 +233,12 @@ export class ExpenseAnalyticsQueries {
     `, [startDate, endDate]);
   }
 
-  async getTopExpenseCategories(startDate: string, endDate: string, branchid?: number) {
+  async getTopExpenseCategories(startDate: string, endDate: string, branchid?: number, search?: string) {
     const connection = await this.scopedConnection();
+    const normalizedSearch = search?.trim();
     return connection.raw(`
       SELECT
-        ec.category AS category_name,
+        COALESCE(ec.category, 'Uncategorized') AS category_name,
         COALESCE(SUM(ep.amount), 0) AS expenses_paid,
         COUNT(DISTINCT er.id) AS expense_count,
         COALESCE(AVG(ep.amount), 0) AS avg_amount
@@ -240,9 +248,123 @@ export class ExpenseAnalyticsQueries {
       WHERE ep.status = 'Paid' AND ep.is_reversed = 0
         AND DATE(ep.payment_date) BETWEEN ? AND ?
         ${branchid ? 'AND er.branchid = ?' : ''}
+        ${normalizedSearch ? "AND LOWER(REPLACE(REPLACE(COALESCE(ec.category, 'Uncategorized'), '_', ' '), '-', ' ')) LIKE ?" : ''}
       GROUP BY ec.category
       ORDER BY expenses_paid DESC
-    `, branchid ? [startDate, endDate, branchid] : [startDate, endDate]);
+    `, [
+      startDate,
+      endDate,
+      ...(branchid ? [branchid] : []),
+      ...(normalizedSearch ? [`%${normalizedSearch.toLowerCase()}%`] : [])
+    ]);
+  }
+
+  async getExpenseCategoryItemComparison(
+    currentStart: string,
+    currentEnd: string,
+    previousStart: string,
+    previousEnd: string,
+    branchid?: number,
+    itemPage = 1,
+    itemPageSize = 100
+  ) {
+    if (!Number.isSafeInteger(itemPage) || itemPage < 1 ||
+        !Number.isSafeInteger(itemPageSize) || itemPageSize < 1 || itemPageSize > 100) {
+      throw new Error('Invalid expense item page');
+    }
+    const connection = await this.scopedConnection();
+    const periodBindings = [currentStart, currentEnd, previousStart, previousEnd];
+    const currencyExpression = "UPPER(COALESCE(NULLIF(TRIM(ep.currency), ''), 'GHS'))";
+    const itemNameExpression = "COALESCE(NULLIF(TRIM(er.name), ''), 'Unspecified item')";
+    const bindings = () => [
+      ...periodBindings,
+      ...periodBindings,
+      ...periodBindings,
+      ...(branchid ? [branchid] : []),
+    ];
+    const branchFilter = branchid ? 'AND er.branchid = ?' : '';
+
+    const categories = await connection.raw(`
+      SELECT
+        er.category AS category_id,
+        COALESCE(ec.category, 'Uncategorized') AS category_name,
+        ${currencyExpression} AS currency,
+        COALESCE(SUM(CASE WHEN ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY) THEN ep.amount ELSE 0 END), 0) AS current_paid,
+        COALESCE(SUM(CASE WHEN ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY) THEN ep.amount ELSE 0 END), 0) AS previous_paid,
+        COUNT(DISTINCT CASE WHEN ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY) THEN er.id END) AS current_expense_count,
+        COUNT(DISTINCT CASE WHEN ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY) THEN er.id END) AS previous_expense_count
+      FROM expensesrecord er
+      INNER JOIN expense_payments ep ON er.id = ep.expense_id
+      LEFT JOIN dboexpensecategory ec ON er.category = ec.id
+      WHERE ep.status = 'Paid'
+        AND COALESCE(ep.is_reversed, 0) = 0
+        AND (
+          (ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY))
+          OR (ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY))
+        )
+        ${branchFilter}
+      GROUP BY er.category, ec.category, ${currencyExpression}
+      ORDER BY currency ASC, current_paid DESC, category_name ASC
+    `, bindings());
+
+    const itemFilterBindings = [...periodBindings, ...(branchid ? [branchid] : [])];
+    const itemFilter = `
+      WHERE ep.status = 'Paid'
+        AND COALESCE(ep.is_reversed, 0) = 0
+        AND (
+          (ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY))
+          OR (ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY))
+        )
+        ${branchFilter}
+    `;
+    const itemCountResult = await connection.raw(`
+      SELECT COUNT(*) AS total FROM (
+        SELECT er.category, ec.category, ${itemNameExpression}, ${currencyExpression}
+        FROM expensesrecord er
+        INNER JOIN expense_payments ep ON er.id = ep.expense_id
+        LEFT JOIN dboexpensecategory ec ON er.category = ec.id
+        ${itemFilter}
+        GROUP BY er.category, ec.category, ${itemNameExpression}, ${currencyExpression}
+      ) AS item_groups
+    `, itemFilterBindings);
+    const itemTotal = Number(itemCountResult[0][0].total) || 0;
+    const itemOffset = (itemPage - 1) * itemPageSize;
+    const items = await connection.raw(`
+      SELECT
+        er.category AS category_id,
+        COALESCE(ec.category, 'Uncategorized') AS category_name,
+        ${itemNameExpression} AS item_name,
+        ${currencyExpression} AS currency,
+        COALESCE(SUM(CASE WHEN ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY) THEN ep.amount ELSE 0 END), 0) AS current_paid,
+        COALESCE(SUM(CASE WHEN ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY) THEN ep.amount ELSE 0 END), 0) AS previous_paid,
+        COUNT(DISTINCT CASE WHEN ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY) THEN er.id END) AS current_expense_count,
+        COUNT(DISTINCT CASE WHEN ep.payment_date >= ? AND ep.payment_date < DATE_ADD(?, INTERVAL 1 DAY) THEN er.id END) AS previous_expense_count
+      FROM expensesrecord er
+      INNER JOIN expense_payments ep ON er.id = ep.expense_id
+      LEFT JOIN dboexpensecategory ec ON er.category = ec.id
+      ${itemFilter}
+      GROUP BY er.category, ec.category, ${itemNameExpression}, ${currencyExpression}
+      ORDER BY currency ASC, category_name ASC, category_id ASC, current_paid DESC, item_name ASC
+      LIMIT ? OFFSET ?
+    `, [
+      ...periodBindings,
+      ...periodBindings,
+      ...periodBindings,
+      ...(branchid ? [branchid] : []),
+      itemPageSize,
+      itemOffset,
+    ]);
+
+    return {
+      categories: categories[0],
+      items: items[0],
+      itemPagination: {
+        totalItems: itemTotal,
+        page: itemPage,
+        pageSize: itemPageSize,
+        totalPages: Math.ceil(itemTotal / itemPageSize),
+      },
+    };
   }
 
   async getExpensePaymentStatusAnalytics(startDate: string, endDate: string) {
@@ -486,9 +608,15 @@ export class ExpenseAnalyticsQueries {
     `, branchid ? [startDate, endDate, branchid] : [startDate, endDate]);
   }
 
-  async getPaymentsByMerchant(merchantId: number, page: number, count: number) {
+  async getPaymentsByMerchant(merchantId: number, page: number, count: number, branchid?: number, startDate?: string, endDate?: string) {
+    if (branchid !== undefined && (!Number.isSafeInteger(branchid) || branchid <= 0)) throw new Error('Invalid expense report branch');
+    if ((startDate && !endDate) || (!startDate && endDate)) throw new Error('Both expense payment dates are required');
     const connection = await this.scopedConnection();
     const offset = (page - 1) * count;
+    const branchFilter = branchid === undefined ? '' : 'AND er.branchid = ?';
+    const branchBindings = branchid === undefined ? [] : [branchid];
+    const dateFilter = startDate && endDate ? 'AND DATE(ep.payment_date) BETWEEN ? AND ?' : '';
+    const dateBindings = startDate && endDate ? [startDate, endDate] : [];
 
     // Get total count
     const totalResult = await connection.raw(`
@@ -496,7 +624,9 @@ export class ExpenseAnalyticsQueries {
       FROM expense_payments ep
       INNER JOIN expensesrecord er ON ep.expense_id = er.id
       WHERE er.merchant = ? AND ep.status = 'Paid' AND ep.is_reversed = 0
-    `, [merchantId]);
+        ${branchFilter}
+        ${dateFilter}
+    `, [merchantId, ...branchBindings, ...dateBindings]);
 
     const total = totalResult[0][0].total;
 
@@ -526,9 +656,11 @@ export class ExpenseAnalyticsQueries {
       LEFT JOIN branch b ON er.branchid = b.branchid
       LEFT JOIN roles epc ON ep.created_by = epc.employeeid
       WHERE er.merchant = ? AND ep.status = 'Paid' AND ep.is_reversed = 0
+        ${branchFilter}
+        ${dateFilter}
       ORDER BY ep.payment_date DESC
       LIMIT ? OFFSET ?
-    `, [merchantId, count, offset]);
+    `, [merchantId, ...branchBindings, ...dateBindings, count, offset]);
 
     return {
       data: dataResult[0],

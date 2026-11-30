@@ -21,7 +21,7 @@ export function performancePeriods(input: any) {
      else if (mode === 'previous_month' || mode === 'previous_year') { const months = mode === 'previous_year' ? -12 : -1; previousStart = shiftMonth(start, months); previousEnd = shiftMonth(end, months); }
      else if (mode === 'previous_week') { previousStart = iso(new Date(a - 7 * day)); previousEnd = iso(new Date(b - 7 * day)); }
      else if (mode === 'previous_period') { const span = b - a + day; previousStart = iso(new Date(a - span)); previousEnd = iso(new Date(a - day)); }
-     else crmFail('Invalid comparison mode');
+     else return crmFail('Invalid comparison mode');
      if (previousStart > previousEnd || (Date.parse(previousEnd) - Date.parse(previousStart)) / day > 730) crmFail('Invalid comparison date range');
      return { start, end, previousStart, previousEnd, comparison: mode };
 }

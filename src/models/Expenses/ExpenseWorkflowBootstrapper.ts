@@ -1,4 +1,5 @@
 import KnexConnection from '../../database/KnexConnections';
+import { ensureIndexes } from '../../database/ensureIndexes';
 
 export async function bootstrapExpenseWorkflow(tenantId = 1): Promise<void> {
      const connection = await KnexConnection(tenantId);
@@ -87,6 +88,7 @@ export async function bootstrapExpenseWorkflow(tenantId = 1): Promise<void> {
      }
 
      if (!(await connection.schema.hasColumn('expense_control_settings', 'accounting_enabled'))) await connection.schema.alterTable('expense_control_settings', t => {t.boolean('accounting_enabled').notNullable().defaultTo(true);});
+     if (!(await connection.schema.hasColumn('expense_control_settings', 'accountant_analytics_enabled'))) await connection.schema.alterTable('expense_control_settings', t => {t.boolean('accountant_analytics_enabled').notNullable().defaultTo(false);});
      if (!(await connection.schema.hasTable('payment_accounts'))) {
           await connection.schema.createTable('payment_accounts', (table) => {
                table.increments('id').primary().unsigned();
@@ -151,5 +153,9 @@ export async function bootstrapExpenseWorkflow(tenantId = 1): Promise<void> {
                     table.index(['payment_account_id', 'payment_date'], 'idx_expense_payment_account_date');
                });
           }
+          await ensureIndexes(connection, 'expense_payments', [{
+               name: 'idx_expense_payment_status_date',
+               columns: ['status', 'payment_date', 'expense_id'],
+          }]);
      }
 }

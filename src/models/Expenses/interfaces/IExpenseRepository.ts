@@ -28,6 +28,7 @@ export interface IExpenseRepository {
      */
     updateExpenseDecision(tenantId: number, status: string, decisions: Array<{ expenseid: number, information: string, employeeid: number }>): Promise<boolean>;
     getAllExpenseCategory(tenantId: number): Promise<any[]>;
+    searchExpenseCategories(search: string): Promise<any[]>;
     isExpenseExist(tenantId: number, category: string): Promise<boolean>;
     createExpenseCategory(tenantId: number, category: string, employeeId: number): Promise<string | boolean>;
     updateExpenseCategory(tenantId: number, editId: number, category: string): Promise<boolean>;

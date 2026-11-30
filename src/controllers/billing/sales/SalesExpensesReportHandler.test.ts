@@ -93,9 +93,19 @@ describe('authenticated sales report route', () => {
           expect((await get(validQuery.replace('tenantId=3', 'tenantId=4'))).status).toBe(403);
           expect(mocks.generate).not.toHaveBeenCalled();
      });
-     it.each(['cashier', 'scientist', 'receptionist', 'clinician', 'patient'])('does not allow %s to read financial reports', async role => {
+     it.each(['scientist', 'receptionist', 'clinician', 'patient'])('does not allow %s to read financial reports', async role => {
           mocks.role.mockResolvedValue({ employeeid: 8, role, branch: 2 });
           expect((await get()).status).toBe(403);
+          expect(mocks.generate).not.toHaveBeenCalled();
+     });
+     it('allows a cashier to read branch-scoped daily sales only for today', async () => {
+          mocks.role.mockResolvedValue({ employeeid: 8, role: 'cashier', branch: 2 });
+          const today = new Date();
+          const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+          expect((await get(`tenantId=3&branchid=2&from=${date}&to=${date}`)).status).toBe(200);
+          expect(mocks.generate).toHaveBeenCalledWith(3, expect.objectContaining({ branchid: '2', from: date, to: date }));
+          mocks.generate.mockClear();
+          expect((await get(validQuery)).status).toBe(403);
           expect(mocks.generate).not.toHaveBeenCalled();
      });
      it.each(['admin', 'accountant', 'manager'])('does not let %s cross branches or forge a requester role', async role => {

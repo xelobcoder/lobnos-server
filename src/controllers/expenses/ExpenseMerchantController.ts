@@ -50,6 +50,10 @@ export async function getAllExpenseMerchants(req: Request, res: Response) {
           const count = req.query.count == null ? 10 : Number(req.query.count);
           const page = req.query.page == null ? 1 : Number(req.query.page);
           if (!Number.isSafeInteger(count) || count < 1 || count > 500 || !Number.isSafeInteger(page) || page < 1) return res.status(400).json({ status: 'error', message: 'Choose a valid page and between 1 and 500 merchants per page.' });
-          return res.json(await new ExpenseMerchants(actor.tenantId).findAll(count, page));
+          if (req.query.search !== undefined && typeof req.query.search !== 'string') return res.status(400).json({ status: 'error', message: 'Search must be a single string.' });
+          const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+          if (search.length > 100) return res.status(400).json({ status: 'error', message: 'Search must be 100 characters or fewer.' });
+          const merchants = new ExpenseMerchants(actor.tenantId);
+          return res.json(search ? await merchants.findAll(count, page, search) : await merchants.findAll(count, page));
      } catch { return res.status(500).json({ status: 'error', message: 'Unable to load merchants. Please try again.' }); }
 }

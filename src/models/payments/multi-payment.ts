@@ -345,10 +345,6 @@ export default class MultiPayment {
           } else if (patientid) {
                query = query.where({ 'billing.patientid': patientid });
           }
-          const outstandingSummary = () => query.clone()
-               .leftJoin(connection('acc_nhis_allocations').select('billingid').sum('amount as settled').groupBy('billingid').as('nhis'), 'nhis.billingid', 'billing.billingid')
-               .whereRaw('billing.outstanding > 0')
-               .select(connection.raw('COALESCE(SUM(CASE WHEN billing.outstanding - COALESCE(nhis.settled, 0) > 0 THEN billing.outstanding - COALESCE(nhis.settled, 0) ELSE 0 END), 0) AS totalOutstanding'));
           let records: any[] = [];
 
           if (status === "completed") {
@@ -357,6 +353,9 @@ export default class MultiPayment {
                     .select("*")
                     .orderBy('billedon', 'desc')
                     .limit(10);
+               records = (await this.withPaymentPayers(connection, records))
+                    .filter(record => record.classification === 'patient');
+               return { outstandingAmount: 0, records: await withBillingClosure(connection, records) };
 
           } else if (status === "pending") {
                const result = await query.clone()
@@ -410,9 +409,10 @@ export default class MultiPayment {
                     }
                }
 
-               const projected = await this.withPaymentPayers(connection, records);
+               const projected = (await this.withPaymentPayers(connection, records))
+                    .filter(record => record.classification === 'patient' && Number(record.outstanding) > 0);
                return { outstandingAmount: sumMinor(projected.map(record => record.outstanding || 0)) / 100,
-                    records: await withBillingClosure(connection, projected.filter(record => Number(record.outstanding) > 0)) };
+                    records: await withBillingClosure(connection, projected) };
 
           } else if (status === "all") {
                records = await query.clone()
@@ -459,10 +459,11 @@ export default class MultiPayment {
                     }
                }
 
-               const outstandingResult = await outstandingSummary();
-               const outstandingAmount = outstandingResult[0]?.totalOutstanding || 0;
+               const projected = (await this.withPaymentPayers(connection, records))
+                    .filter(record => record.classification === 'patient');
+               const outstandingAmount = sumMinor(projected.map(record => record.outstanding || 0)) / 100;
 
-               return { outstandingAmount, records: await withBillingClosure(connection, await this.withPaymentPayers(connection, records)) };
+               return { outstandingAmount, records: await withBillingClosure(connection, projected) };
           }
 
           return { outstandingAmount: 0, records: [] };

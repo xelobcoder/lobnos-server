@@ -7,7 +7,7 @@ export function requireSalesReportAccess(request: Request, response: Response, n
      const actor = getAuthUser(request);
      const deny = (code: number, message: string) => response.status(code).json({ status: 'error', statusCode: code, message });
      if (!actor) return deny(401, 'Authentication required');
-     if (!roleAllowed(actor.role, ['admin', 'accountant', 'manager'])) return deny(403, 'Financial report access denied');
+     if (!roleAllowed(actor.role, ['admin', 'accountant', 'manager', 'cashier'])) return deny(403, 'Financial report access denied');
      // Never choose a connection or actor from employeeid/requesterEmployeeid/body fields.
      if (!Number.isSafeInteger(actor.tenantId) || actor.tenantId <= 0 ||
           (request.query.tenantId !== undefined && String(request.query.tenantId) !== String(actor.tenantId))) {
@@ -15,6 +15,13 @@ export function requireSalesReportAccess(request: Request, response: Response, n
      }
      try {
           const filters = parseSalesReportFilters(request.query);
+          if (roleAllowed(actor.role, ['cashier']) && !roleAllowed(actor.role, ['admin', 'accountant', 'manager'])) {
+               const today = new Date();
+               const todayDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+               if (filters.from !== todayDate || filters.to !== todayDate) {
+                    return deny(403, 'Cashiers may only view daily sales for today');
+               }
+          }
           // Same financial branch restriction as FinancialDayCloseService: only super admin spans branches.
           if (!isSuperAdminRole(actor.role) && (actor.branch == null || Number(actor.branch) !== filters.branchid)) {
                return deny(403, 'Financial reports are restricted to your branch');

@@ -11,9 +11,9 @@ export async function ensureIndexes(db: Knex, tableName: string, definitions: In
           'SHOW INDEX FROM ??', [tableName],
      );
      for (const definition of definitions) {
-          const existing = rows.filter(row => row.Key_name === definition.name).sort((a, b) => a.Seq_in_index - b.Seq_in_index);
+          const existing = rows.filter((row:any) => row.Key_name === definition.name).sort((a:any, b:any) => a.Seq_in_index - b.Seq_in_index);
           if (existing.length) {
-               if (existing.map(row => row.Column_name).join(',') !== definition.columns.join(',') ||
+               if (existing.map((row:any) => row.Column_name).join(',') !== definition.columns.join(',') ||
                     (Number(existing[0].Non_unique) === 0) !== Boolean(definition.unique)) {
                     throw new Error(`Unexpected index definition: ${tableName}.${definition.name}`);
                }
@@ -26,6 +26,6 @@ export async function ensureIndexes(db: Knex, tableName: string, definitions: In
      }
      // Install the replacement constraint before removing a legacy one.
      for (const name of obsolete) {
-          if (rows.some(row => row.Key_name === name)) await db.raw('ALTER TABLE ?? DROP INDEX ??', [tableName, name]);
+          if (rows.some((row:any) => row.Key_name === name)) await db.raw('ALTER TABLE ?? DROP INDEX ??', [tableName, name]);
      }
 }

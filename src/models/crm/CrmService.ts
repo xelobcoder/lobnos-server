@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { createHash } from 'crypto';
 import KnexConnection from '../../database/KnexConnections';
 import type { AuthUser } from '../../middleware/authority';
-import { crmManager } from '../../middleware/crmAuthority';
+import { CRM_ACCESS_ROLES, crmManager } from '../../middleware/crmAuthority';
 import { roleAllowed } from '../../middleware/roles';
 import { QuickReferralEntityService } from '../referral/QuickReferralEntityService';
 import { normalizeQuickReferralEntity } from '../referral/quickReferralEntity';
@@ -51,14 +51,14 @@ export class CrmService {
      private async validateOwner(db: any, actor: AuthUser, id: number | null | undefined) {
           if (!id) return;
           const staff = await db('roles').where({ employeeid: id }).first();
-          if (!staff || Number(staff.activation) === 0 || !roleAllowed(staff.role, ['marketer', 'admin', 'manager', 'customer service representative']) || actor.branch != null && Number(staff.branch) !== Number(actor.branch)) crmFail('Choose an active CRM owner in your branch');
+          if (!staff || Number(staff.activation) === 0 || !roleAllowed(staff.role, CRM_ACCESS_ROLES) || actor.branch != null && Number(staff.branch) !== Number(actor.branch)) crmFail('Choose an active CRM owner in your branch');
      }
      async options(actor: AuthUser, search = '') {
           const db = await KnexConnection(this.tenantId);
           let staffQuery = db('roles').select('employeeid', 'username', 'role', 'branch', 'activation');
           if (actor.branch != null) staffQuery = staffQuery.where('branch', actor.branch);
           if (!crmManager(actor)) staffQuery = staffQuery.where('employeeid', actor.employeeid);
-          const staff = (await staffQuery).filter(row => Number(row.activation) !== 0 && roleAllowed(row.role, ['marketer', 'admin', 'manager', 'customer service representative']));
+          const staff = (await staffQuery).filter(row => Number(row.activation) !== 0 && roleAllowed(row.role, CRM_ACCESS_ROLES));
           const lookup = (table: string) => db(table).select('id', 'name').where('name', 'like', `%${search.trim().slice(0, 80)}%`).orderBy('name').limit(50);
           const [clinicians, organizations, configs] = await Promise.all([lookup('clinicianbasicinfo'), lookup('organization'), db('commission_configs').where({ is_active: true }).whereNull('crm_agreement_proposal_id').select('id', 'name', 'commission_type', 'percentage_rate', 'fixed_component', 'effective_from', 'effective_to').orderBy('name')]);
           return { staff, clinicians, organizations, configs, manager: crmManager(actor), canApproveOwnAgreement: roleAllowed(actor.role, ['admin']), tenantId: actor.tenantId };

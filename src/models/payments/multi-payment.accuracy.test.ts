@@ -82,20 +82,16 @@ describe('Cash collection SQL transactions',()=>{
   expect(result.success).toBe(false);expect(await db('billinghx')).toHaveLength(0);
   expect((await db('dboservices').first()).outstanding).toBe(40);
  });
- it('exposes NHIS payer metadata and projected cash/debt separately to the legacy collection frontend',async()=>{
+ it('excludes NHIS and mixed bills from legacy cash collection results',async()=>{
   await db('dboservices').where({serviceid:10}).update({isNHIS:1,serviceCategory:'NHIS',categoryTrackId:4,registrationType:'nhis'});
-  await db('acc_nhis_events').insert([
-   {id:1,request_key:'collection-nhis-receipt-0001',fingerprint:'synthetic',kind:'receipt',reference:'RECEIPT-1',reason:'Verified remittance',event_date:'2026-11-04',branchid:4,amount:10,created_by:9},
-   {id:2,request_key:'collection-nhis-adjustment-0001',fingerprint:'synthetic',kind:'revenue_adjustment',reference:'TARIFF-1',reason:'Approved tariff',event_date:'2026-11-04',branchid:4,amount:5,created_by:9},
-  ]);
-  await db('acc_nhis_allocations').insert([{event_id:1,billingid:42,amount:10},{event_id:2,billingid:42,amount:5}]);
   const result=await new MultiPayment(3).getOutstandingPayments({billingid:42,status:'pending'});
-  expect(result.outstandingAmount).toBe(25);
-  expect(result.records[0]).toMatchObject({classification:'nhis',partyType:'nhis',partyId:1,headerOutstanding:40,outstanding:25,payerPaid:10,nhisSettledAmount:15});
-  expect(result.records[0].serviceDetails[0]).toMatchObject({isNHIS:1,serviceCategory:'NHIS',categoryTrackId:4,registrationType:'nhis'});
+   expect(result).toMatchObject({outstandingAmount:0,records:[]});
   const all=await new MultiPayment(3).getOutstandingPayments({billingid:42,status:'all'});
-  expect(Number(all.outstandingAmount)).toBe(25);
-  expect(all.records[0].payerOutstanding).toBe(25);
+   expect(all).toMatchObject({outstandingAmount:0,records:[]});
+
+   await db('dboservices').insert({serviceid:11,billingid:42,branchid:4,trackId:1,categoryTrackId:1,registrationType:'self',isNHIS:0,serviceCategory:'GENERAL',paidamount:0,outstanding:10,totalpayable:10,paymentstatus:'pending',status:'active'});
+   const mixed=await new MultiPayment(3).getOutstandingPayments({billingid:42,status:'pending'});
+   expect(mixed).toMatchObject({outstandingAmount:0,records:[]});
  });
  it('removes fully settled NHIS bills from the legacy pending collection list',async()=>{
   await db('dboservices').where({serviceid:10}).update({isNHIS:1,serviceCategory:'NHIS',categoryTrackId:4,registrationType:'nhis'});

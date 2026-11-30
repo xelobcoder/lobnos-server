@@ -423,10 +423,16 @@ export const updateExpenseCategory = async (req: Request, res: Response) => {
 
 export const getAllExpenseCategory = async (req: Request, res: Response) => {
 	try {
-		const { tenantId, employeeid, branchid } = req.query;
+		const { tenantId, employeeid, branchid, search } = req.query;
 
 		if (!tenantId || !employeeid || !branchid) {
 			return customError("Required query parameters missing", 404, res);
+		}
+		if (search !== undefined && typeof search !== 'string') {
+			return customError("search must be a single string", 400, res);
+		}
+		if (typeof search === 'string' && search.trim().length > 100) {
+			return customError("search must be 100 characters or fewer", 400, res);
 		}
 
 		const expenses = initializeExpense({
@@ -436,7 +442,9 @@ export const getAllExpenseCategory = async (req: Request, res: Response) => {
 			expenseId: null
 		});
 
-		const result = await expenses.getAllExpenseCategory();
+		const result = typeof search === 'string' && search.trim()
+			? await expenses.searchExpenseCategories(search)
+			: await expenses.getAllExpenseCategory();
 		res.send(result);
 	} catch (err) {
 		responseError(res);

@@ -56,14 +56,18 @@ export default class expenseMerchants {
      }
 
 
-     async findAll(limit: number = 10, page: number = 1): Promise<any[]> {
+     async findAll(limit: number = 10, page: number = 1, search?: string): Promise<any[]> {
           limit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 500) : 10;
           page = Number.isSafeInteger(page) && page > 0 ? page : 1;
           const conn = await this.connection;
           const offset = (page - 1) * limit;
-          const rows = await conn(this.tablename)
+          const query = conn(this.tablename)
                .leftJoin('roles', 'expense_merchants.created_by', 'roles.employeeid')
-               .select('expense_merchants.*', 'roles.username as created_by_name')
+               .select('expense_merchants.*', 'roles.username as created_by_name');
+          if (search?.trim()) {
+               query.whereRaw('LOWER(expense_merchants.name) LIKE ?', [`%${search.trim().toLowerCase()}%`]);
+          }
+          const rows = await query
                .orderBy('expense_merchants.created_at', 'desc')
                .limit(limit)
                .offset(offset);

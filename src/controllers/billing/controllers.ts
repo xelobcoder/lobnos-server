@@ -467,12 +467,6 @@ export async function upsertDiscountLimitRule(request: Request<{}, {}, any, { te
 			return customError('role is not allowed for discount rules', 400, response);
 		}
 
-		const existingRoles = await conn('roles').distinct('role as role');
-		const existingSet = new Set((existingRoles || []).map((r: any) => String(r.role || '').trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean));
-		if (!existingSet.has(normalizedRole)) {
-			return customError('role not found in system roles', 400, response);
-		}
-
 		const payload = {
 			role: normalizedRole,
 			is_active: typeof is_active === 'boolean' ? is_active : true,

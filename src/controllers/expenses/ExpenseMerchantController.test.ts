@@ -34,6 +34,12 @@ describe('expense merchant requests', () => {
           expect(mocks.tenants).toEqual([3]);
           expect(mocks.findAll).toHaveBeenCalledWith(10, 1);
      });
+     it('preserves pagination while forwarding a normalized server-side search', async () => {
+          const res = response();
+          await getAllExpenseMerchants(request({}, { count: '25', page: '2', search: '  grocery ' }), res);
+          expect(mocks.findAll).toHaveBeenCalledWith(25, 2, 'grocery');
+          expect(res.json).toHaveBeenCalledWith([]);
+     });
      it('rejects invalid fields and pagination without writing', async () => {
           const invalid = response(); await createExpenseMerchant(request({ name: ' ', phone: 'abc' }), invalid);
           expect(invalid.status).toHaveBeenCalledWith(400);

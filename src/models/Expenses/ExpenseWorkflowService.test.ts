@@ -23,7 +23,7 @@ function expense(overrides: Record<string, unknown> = {}) {
 }
 
 function harness(initialRows: any[], controls: any = null) {
-     const state = { rows: structuredClone(initialRows), actions: [] as any[], accruals: [] as number[] };
+     const state = { rows: structuredClone(initialRows), actions: [] as any[], accruals: [] as number[], controls: controls ? structuredClone(controls) : undefined };
 
      const query = (table: string) => {
           let whereValues: Record<string, unknown> | null = null;
@@ -38,18 +38,23 @@ function harness(initialRows: any[], controls: any = null) {
                first: async () => {
                     if (table === 'financial_historical_locks' || table === 'financial_day_closures') return undefined;
                     if (table === 'expense_control_settings') {
-                         if (nullColumn) return controls?.branchid == null ? controls : undefined;
-                         return controls && Number(controls.branchid) === Number(whereValues?.branchid) ? controls : undefined;
+                         if (nullColumn) return state.controls?.branchid == null ? state.controls : undefined;
+                         return state.controls && Number(state.controls.branchid) === Number(whereValues?.branchid) ? state.controls : undefined;
                     }
                     return state.rows.find((row) => Object.entries(whereValues || {}).every(([key, value]) => row[key] === value));
                },
                update: async (values: Record<string, unknown>) => {
+                    if (table === 'expense_control_settings') {
+                         if (state.controls && Object.entries(whereValues || {}).every(([key, value]) => state.controls[key] === value)) Object.assign(state.controls, values);
+                         return 1;
+                    }
                     const matching = state.rows.filter((row) => Object.entries(whereValues || {}).every(([key, value]) => row[key] === value));
                     matching.forEach((row) => Object.assign(row, values));
                     return matching.length;
                },
                insert: async (values: any) => {
                     if (table === 'expense_approval_actions') state.actions.push(structuredClone(values));
+                    if (table === 'expense_control_settings') state.controls = structuredClone(values);
                     return [1];
                },
                then: (resolve: (rows: any[]) => unknown, reject: (error: unknown) => unknown) =>
@@ -58,18 +63,17 @@ function harness(initialRows: any[], controls: any = null) {
           return builder;
      };
 
-     const connection = {
-          transaction: async (work: (trx: any) => Promise<any>) => {
-               const snapshot = structuredClone(state);
-               try {
-                    return await work(query);
-               } catch (error) {
-                    state.rows = snapshot.rows;
-                    state.actions = snapshot.actions;
-                    state.accruals = snapshot.accruals;
-                    throw error;
-               }
-          },
+     const connection: any = query;
+     connection.transaction = async (work: (trx: any) => Promise<any>) => {
+          const snapshot = structuredClone(state);
+          try {
+               return await work(query);
+          } catch (error) {
+               state.rows = snapshot.rows;
+               state.actions = snapshot.actions;
+               state.accruals = snapshot.accruals;
+               throw error;
+          }
      };
 
      return { state, connection };
@@ -121,6 +125,28 @@ describe('ExpenseWorkflowService', () => {
 
           await expect(test.workflow.decide(actor, [{ expenseid: 10, status: 'approved' }])).resolves.toHaveLength(1);
           expect(test.store.rows[0]).toMatchObject({ approved: 1, approvedby: 22, workflow_status: 'approved' });
+     });
+
+     it('stores the accountant analytics setting on the selected branch controls', async () => {
+          const test = service({
+               controls: {
+                    branchid: 4,
+                    accounting_enabled: true,
+                    allow_self_approval: false,
+                    require_separate_payer: true,
+                    allow_approval_override: false,
+                    accountant_analytics_enabled: false,
+               },
+          });
+
+          await test.workflow.updateControls(actor, 4, {
+               accountantAnalyticsEnabled: true,
+               allowSelfApproval: false,
+               requireSeparatePayer: true,
+               allowApprovalOverride: false,
+          });
+
+          expect(test.store.controls).toMatchObject({ accountant_analytics_enabled: true, updated_by: actor.employeeid });
      });
 
      it('allows an amount exactly at the delegated ceiling', async () => {

@@ -442,6 +442,16 @@ export default class Expenses implements IExpenseRepository {
           return await promisifyQuery(this.tenantId, getAllExpenseCategoryQuery);
      }
 
+     async searchExpenseCategories(search: string): Promise<any[]> {
+          const normalizedSearch = search.trim().toLowerCase().replace(/[_-]+/g, ' ');
+          if (!normalizedSearch) return this.getAllExpenseCategory();
+          return await promisifyQuery(
+               this.tenantId,
+               "SELECT * FROM `dboexpensecategory` WHERE LOWER(REPLACE(REPLACE(category, '_', ' '), '-', ' ')) LIKE ? ORDER BY category",
+               [`%${normalizedSearch}%`]
+          );
+     }
+
      async isExpenseExist(tenantId: number, category: string): Promise<boolean> {
           if (!category) throw new TypeError('category not needed');
           const row = await promisifyQuery(tenantId, isExpenseExistQuery, [category]);

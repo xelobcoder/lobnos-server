@@ -2,6 +2,12 @@ import { Request, Response } from 'express';
 import { ExpenseAnalyticsQueries } from '../../models/Expenses/ExpenseAnalyticsQueries';
 import { customError } from '../../hooks/helper';
 
+const isIsoDate = (value: unknown): value is string => {
+     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+     const parsed = new Date(`${value}T00:00:00.000Z`);
+     return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
 export class ExpenseAnalyticsController {
      static async getDailyExpenseAnalytics(req: Request, res: Response) {
           try {
@@ -103,14 +109,20 @@ export class ExpenseAnalyticsController {
 
      static async getExpenseTrendsByMerchant(req: Request, res: Response) {
           try {
-               const { tenantId, startDate, endDate } = req.query;
+               const { tenantId, startDate, endDate, branchid, search } = req.query;
 
                if (!startDate || !endDate) {
                     return customError('startDate and endDate are required', 400, res);
                }
 
-               const analytics = new ExpenseAnalyticsQueries(parseInt(tenantId as string), Number(req.query.branchid) || undefined);
-               const result = await analytics.getExpenseTrendsByMerchant(startDate as string, endDate as string);
+               const requestedBranch = branchid === undefined ? undefined : Number(branchid);
+               const analytics = new ExpenseAnalyticsQueries(parseInt(tenantId as string), requestedBranch);
+               const result = await analytics.getExpenseTrendsByMerchant(
+                    startDate as string,
+                    endDate as string,
+                    requestedBranch,
+                    typeof search === 'string' ? search : undefined
+               );
 
                res.status(200).json({
                     status: 'success',
@@ -267,17 +279,25 @@ export class ExpenseAnalyticsController {
 
      static async getTopExpenseCategories(req: Request, res: Response) {
           try {
-               const { tenantId, startDate, endDate, branchid } = req.query;
+               const { tenantId, startDate, endDate, branchid, search } = req.query;
 
                if (!tenantId || !startDate || !endDate) {
                     return customError('tenantId, startDate, and endDate are required', 400, res);
+               }
+               if (search !== undefined && typeof search !== 'string') {
+                    return customError('search must be a single string', 400, res);
+               }
+               const normalizedSearch = typeof search === 'string' ? search.trim() : undefined;
+               if (normalizedSearch && normalizedSearch.length > 100) {
+                    return customError('search must be 100 characters or fewer', 400, res);
                }
 
                const analytics = new ExpenseAnalyticsQueries(parseInt(tenantId as string), Number(req.query.branchid) || undefined);
                const result = await analytics.getTopExpenseCategories(
                     startDate as string,
                     endDate as string,
-                    branchid ? parseInt(branchid as string) : undefined
+                    branchid ? parseInt(branchid as string) : undefined,
+                    normalizedSearch
                );
 
                res.status(200).json({
@@ -289,6 +309,58 @@ export class ExpenseAnalyticsController {
           } catch (error) {
                console.error('Error in getTopExpenseCategories:', error);
                customError('Failed to retrieve top expense categories', 500, res);
+          }
+     }
+
+     static async getExpenseCategoryItemComparison(req: Request, res: Response) {
+          try {
+               const { tenantId, currentStart, currentEnd, previousStart, previousEnd, branchid } = req.query;
+               if (
+                    typeof tenantId !== 'string' ||
+                    !isIsoDate(currentStart) ||
+                    !isIsoDate(currentEnd) ||
+                    !isIsoDate(previousStart) ||
+                    !isIsoDate(previousEnd)
+               ) {
+                    return customError('tenantId and valid current and previous period dates are required', 400, res);
+               }
+
+               const tenant = Number(tenantId);
+               if (!Number.isSafeInteger(tenant) || tenant <= 0) {
+                    return customError('A valid tenantId is required', 400, res);
+               }
+               if (currentStart > currentEnd || previousStart > previousEnd) {
+                    return customError('Each period start date must be on or before its end date', 400, res);
+               }
+
+               const requestedBranch = branchid === undefined ? undefined : Number(branchid);
+               if (requestedBranch !== undefined && (!Number.isSafeInteger(requestedBranch) || requestedBranch <= 0)) {
+                    return customError('A valid branchid is required', 400, res);
+               }
+               const itemPage = req.query.itemPage === undefined ? 1 : Number(req.query.itemPage);
+               if (!Number.isSafeInteger(itemPage) || itemPage < 1) {
+                    return customError('A valid itemPage is required', 400, res);
+               }
+
+               const analytics = new ExpenseAnalyticsQueries(tenant, requestedBranch);
+               const data = await analytics.getExpenseCategoryItemComparison(
+                    currentStart,
+                    currentEnd,
+                    previousStart,
+                    previousEnd,
+                    requestedBranch,
+                    itemPage
+               );
+
+               res.status(200).json({
+                    status: 'success',
+                    statusCode: 200,
+                    message: 'Expense category and item comparison retrieved successfully',
+                    data,
+               });
+          } catch (error) {
+               console.error('Error in getExpenseCategoryItemComparison:', error);
+               customError('Failed to retrieve expense category and item comparison', 500, res);
           }
      }
 
@@ -522,18 +594,32 @@ export class ExpenseAnalyticsController {
 
      static async getPaymentsByMerchant(req: Request, res: Response) {
           try {
-               const { tenantId, page, count } = req.query;
+               const { tenantId, page, count, startDate, endDate } = req.query;
                const { merchantId } = req.params;
 
-               if (!merchantId || !page || !count) {
-                    return customError(' merchantId, page, and count are required', 400, res);
+               const merchant = Number(merchantId);
+               const pageNumber = Number(page);
+               const pageSize = Number(count);
+               if (
+                    !Number.isSafeInteger(merchant) || merchant <= 0 ||
+                    !Number.isSafeInteger(pageNumber) || pageNumber <= 0 ||
+                    !Number.isSafeInteger(pageSize) || pageSize <= 0 || pageSize > 100
+               ) {
+                    return customError('A valid merchantId, page, and count (1–100) are required', 400, res);
                }
 
-               const analytics = new ExpenseAnalyticsQueries(parseInt(tenantId as string), Number(req.query.branchid) || undefined);
+               const requestedBranch = req.query.branchid === undefined ? undefined : Number(req.query.branchid);
+               if (requestedBranch !== undefined && (!Number.isSafeInteger(requestedBranch) || requestedBranch <= 0)) {
+                    return customError('A valid branchid is required', 400, res);
+               }
+               const analytics = new ExpenseAnalyticsQueries(parseInt(tenantId as string), requestedBranch);
                const result = await analytics.getPaymentsByMerchant(
-                    parseInt(merchantId as string),
-                    parseInt(page as string),
-                    parseInt(count as string)
+                    merchant,
+                    pageNumber,
+                    pageSize,
+                    requestedBranch,
+                    typeof startDate === 'string' ? startDate : undefined,
+                    typeof endDate === 'string' ? endDate : undefined
                );
 
                res.status(200).json({

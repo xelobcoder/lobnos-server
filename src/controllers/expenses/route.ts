@@ -1,4 +1,3 @@
-import { isAuthorizedRoleAdmin as requireAnalyticsAdmin } from '../../middleware/validateTenancy';
 import express from "express";
 import multer from "multer";
 import {
@@ -37,9 +36,10 @@ import { assertExpenseAccess, ExpenseReceiptService } from '../../models/Expense
 import { ExpenseNextActions } from './ExpenseNextActions';
 import { bindExpenseIdentity } from '../../middleware/expenseIdentity';
 import { createExpenseMerchant, updateExpenseMerchant, getAllExpenseMerchants } from './ExpenseMerchantController';
+import { requireExpenseAnalyticsAccess } from '../../middleware/expenseAnalyticsAccess';
 
 const router = express.Router();
-router.use('/api/v1/expenses/analytics', requireAnalyticsAdmin);
+router.use('/api/v1/expenses/analytics', requireExpenseAnalyticsAccess);
 router.use(['/api/v1/expenses', '/api/v1/expense', '/api/v1/supplier-payments', '/api/v1/outsourced/cases'], bindExpenseIdentity);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 10, fields: 2 } });
 
@@ -106,6 +106,7 @@ router.get('/api/v1/expenses/payments/reversed', handleOverLoad(getReversedPayme
 // Analytics routes
 router.get('/api/v1/expenses/analytics/daily', handleOverLoad(ExpenseAnalyticsController.getDailyExpenseAnalytics));
 router.get('/api/v1/expenses/analytics/comparison', handleOverLoad(ExpenseAnalyticsController.getExpenseComparisonByPeriod));
+router.get('/api/v1/expenses/analytics/category-item-comparison', handleOverLoad(ExpenseAnalyticsController.getExpenseCategoryItemComparison));
 router.get('/api/v1/expenses/analytics/trends/category', handleOverLoad(ExpenseAnalyticsController.getExpenseTrendsByCategory));
 router.get('/api/v1/expenses/analytics/trends/employee', handleOverLoad(ExpenseAnalyticsController.getExpenseTrendsByEmployee));
 router.get('/api/v1/expenses/analytics/trends/merchant', handleOverLoad(ExpenseAnalyticsController.getExpenseTrendsByMerchant));
