@@ -67,12 +67,15 @@ export default class Creator {
 		return [];
 	}
 
-	async getPreviousRecords(tenantId: number, testid: number, billingid: number, patientid: number) {
-		const previousRecords = await promisifyQuery(tenantId, `SELECT * FROM test_results WHERE billingid = ? AND patientid = ? AND testid  = ?`, [
-			billingid,
-			patientid,
-			testid
-		]);
+	async getPreviousRecords(tenantId: number, testid: number, billingid: number, patientid: number, ascensionid?: number) {
+		const hasAscensionId = ascensionid !== undefined;
+		const query = hasAscensionId
+			? 'SELECT * FROM test_results WHERE ascensionid = ? AND billingid = ? AND patientid = ? AND testid = ?'
+			: 'SELECT * FROM test_results WHERE billingid = ? AND patientid = ? AND testid = ?';
+		const params = hasAscensionId
+			? [ascensionid, billingid, patientid, testid]
+			: [billingid, patientid, testid];
+		const previousRecords = await promisifyQuery(tenantId, query, params);
 		return previousRecords;
 	}
 
@@ -82,10 +85,10 @@ export default class Creator {
 		return records.length > 0 ? records : [];
 	}
 
-	async getPreviousRecordsOrCreationRule(tenantId: number, testid: number, billingid: number, patientid: number): Promise<TestCreationRule[] | null | undefined> {
+	async getPreviousRecordsOrCreationRule(tenantId: number, testid: number, billingid: number, patientid: number, ascensionid?: number): Promise<TestCreationRule[] | null | undefined> {
 		try {
 			const [previousRecords, creationRules, patientBasicData, settings] = await Promise.all([
-				this.getPreviousRecords(tenantId, testid, billingid, patientid),
+				this.getPreviousRecords(tenantId, testid, billingid, patientid, ascensionid),
 				new TestCreationRulesRepository(tenantId).findByTestId(testid),
 				new Registration().getPatientBasicData(tenantId, patientid),
 				new ApplicationSettings().getAllAppSettings(tenantId)
@@ -105,7 +108,7 @@ export default class Creator {
 
 			if (previousRecords.length > 0 && rulesWithLimits.length > 0) {
 				const mappings = rulesWithLimits.map(rule => {
-					const previous = previousRecords.find((item: any) => item.fieldid === rule.id);
+					const previous = previousRecords.find((item: any) => Number(item.fieldid) === Number(rule.id));
 					const state = previous ? { ...rule, ...previous } : {
 						...rule,
 						value: encrypt_value('NIL'),
@@ -161,14 +164,14 @@ export default class Creator {
 		return { personal_data: patientdata || {}, test: collection || [] };
 	}
 
-	async getResultEntryRecords(tenantId: number, testid: number, billingid: number, patientid: number): Promise<resultEntryTemplateView | string> {
+	async getResultEntryRecords(tenantId: number, testid: number, billingid: number, patientid: number, ascensionid?: number): Promise<resultEntryTemplateView | string> {
 		try {
 			let hasDrugs = false;
 			const parsedBillingid = parseInt(billingid.toString());
 			const parsedPatientid = parseInt(patientid.toString());
 			const testname = await testpanel.getTestUsingTestid(tenantId, testid);
 			if (!testname) return OperationsFailures.unfoundID;
-			let previousRecords = await this.getPreviousRecordsOrCreationRule(tenantId, testid, parsedBillingid, parsedPatientid);
+			let previousRecords = await this.getPreviousRecordsOrCreationRule(tenantId, testid, parsedBillingid, parsedPatientid, ascensionid);
 			if (!previousRecords || !Array.isArray(previousRecords)) {
 				return { result: [], testname: null, hasDrugs: false, testInfo: null };
 			}

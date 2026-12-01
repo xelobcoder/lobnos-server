@@ -152,18 +152,22 @@ export const confirmManualParameterRerun = async (req: Request, res: Response): 
 
 
 
-export const getPreviousResultEntryRecordsIfAny = async function (request: Request<{}, {}, {}, { csvid: string, ptid: string, testid: string, target?: string, tenantId: string }>, response: Response) {
+export const getPreviousResultEntryRecordsIfAny = async function (request: Request<{}, {}, {}, { csvid: string, ptid: string, testid: string, ascensionid?: string, target?: string, tenantId: string }>, response: Response) {
 	try {
-		const { csvid, ptid, testid, target = '70,50', tenantId } = request.query;
+		const { csvid, ptid, testid, ascensionid, target = '70,50', tenantId } = request.query;
 		if (!csvid || !ptid) return customError("required params are missing", 400, response)
 		const parsedTestId = parseInt(testid.toString());
 		const rule = new Creator(parsedTestId);
 
 		const tenantIdP = parseInt(tenantId.toString())
+		const parsedAscensionId = ascensionid === undefined ? undefined : Number(ascensionid);
+		if (ascensionid !== undefined && (!Number.isSafeInteger(parsedAscensionId) || Number(parsedAscensionId) <= 0)) {
+			return customError("A valid ordered test ID is required", 400, response);
+		}
 		const { billingid, patientid } = rule.sanitize_patientid_billingid_query(csvid as any, ptid as any, target as any);
 
 		if (patientid && billingid && testid) {
-			const records = await rule.getResultEntryRecords(tenantIdP, parsedTestId, billingid, patientid);
+			const records = await rule.getResultEntryRecords(tenantIdP, parsedTestId, billingid, patientid, parsedAscensionId);
 			if (typeof records !== "string") {
 				let result = records?.result;
 				const decryptedResult = await resultEncrptionReferer(result as any, "decryption");
