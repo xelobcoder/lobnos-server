@@ -34,13 +34,14 @@ import { TestCatalogManagement } from '../../testpanel/application/TestCatalogMa
 import { TestPanelRepository } from '../../testpanel/TestPanelRepository';
 import { getCalculationFormulas, putCalculationFormula, previewCalculationFormula } from './CalculationFormulaController';
 import { getAuthUser, requireOwnerRole } from '../../middleware/authority';
-import { canDelegateTestPanelAccess, canManageTestPanels, canViewTestPanels, requireSuperAdminTestPanelDeletion, requireTestPanelDelegation, requireTestPanelManagement, requireTestPanelView } from '../../middleware/testPanelAuthority';
+import { canDelegateTestPanelAccess, canManageTestPanelPricing, canManageTestPanels, canViewTestPanels, requireSuperAdminTestPanelDeletion, requireTestPanelDelegation, requireTestPanelManagement, requireTestPanelPricingAccess, requireTestPanelView } from '../../middleware/testPanelAuthority';
 import { testpanel } from "../../testpanel/testpanelList";
 import { createFieldConstraintsHandler, getFieldConstraintsByFieldIdHandler, getFieldConstraintsByTestIdHandler, updateFieldConstraintHandler, deleteFieldConstraintHandler, deleteFieldConstraintsByFieldIdHandler } from "../testcreation/fieldConstraintsHandlers";
 import { getTestReportSettingsHandler, putTestReportSettingsHandler, deleteTestReportSettingsHandler } from "./testReportSettingsHandlers";
 import { handleOverLoad } from "../../hooks/helper";
 import { blockWhenMasterCatalogEnforced } from "../../testpanel/masterCatalog";
 import { getTestPanelStaffAccess, updateTestPanelStaffAccess } from "./testPanelStaffAccess";
+import { getTestPanelPricingAccess, updateTestPanelPricingAccess } from "./testPanelPricingAccess";
 
 const router = express.Router();
 const testCatalogController = new TestCatalogController(
@@ -60,10 +61,10 @@ router.get('/api/v1/testpanel/my-access', async (req, res) => {
     const actor = getAuthUser(req);
     if (!actor || Number(req.query.tenantId) !== actor.tenantId) return res.status(403).json({ status: 'error', message: 'Authenticated facility context required' });
     try {
-        const [can_view, can_manage, can_delegate] = await Promise.all([
-            canViewTestPanels(actor), canManageTestPanels(actor), canDelegateTestPanelAccess(actor)
+        const [can_view, can_manage, can_delegate, can_manage_pricing] = await Promise.all([
+            canViewTestPanels(actor), canManageTestPanels(actor), canDelegateTestPanelAccess(actor), canManageTestPanelPricing(actor)
         ]);
-        return res.json({ success: true, employeeid: actor.employeeid, tenantId: actor.tenantId, branchid: actor.branch, can_view, can_manage, can_delegate });
+        return res.json({ success: true, employeeid: actor.employeeid, tenantId: actor.tenantId, branchid: actor.branch, can_view, can_manage, can_delegate, can_manage_pricing });
     } catch (error) {
         console.error('Unable to load test-panel permissions:', error);
         return res.status(500).json({ status: 'error', message: 'Unable to load test-panel permissions' });
@@ -71,6 +72,8 @@ router.get('/api/v1/testpanel/my-access', async (req, res) => {
 });
 router.get('/api/v1/testpanel/staff-access', requireTestPanelDelegation, handleOverLoad(getTestPanelStaffAccess));
 router.put('/api/v1/testpanel/staff-access', requireTestPanelDelegation, handleOverLoad(updateTestPanelStaffAccess));
+router.get('/api/v1/testpanel/pricing-access', requireOwnerRole, handleOverLoad(getTestPanelPricingAccess));
+router.put('/api/v1/testpanel/pricing-access', requireOwnerRole, handleOverLoad(updateTestPanelPricingAccess));
 
 router.get('/api/v1/testpanel/unit-catalogue',requireTestPanelView,handleOverLoad(async(_req,res)=>res.json({success:true,data:await listUnits()})));
 router.post('/api/v1/testpanel/unit-catalogue',requireTestPanelManagement,handleOverLoad(async(req,res)=>{
@@ -84,6 +87,7 @@ router.post("/api/v1/testpanel/categories", requireTestPanelManagement, postCate
 // Test Panel Routes
 router.get("/api/v1/testpanel/list", requireTestPanelView, handleOverLoad(getTestPanelList));
 router.get("/api/v1/testpanel/management/list", requireTestPanelView, handleOverLoad(getBulkTestPanelList));
+router.get("/api/v1/testpanel/bulkpricing", requireTestPanelPricingAccess, handleOverLoad(getBulkTestPanelList));
 router.get("/api/v1/testpanel/list/bulk", getBulkTestPanelList);
 router.get("/api/v1/testpanel/master/list/import", requireTestPanelManagement, handleOverLoad(importMasterTestPanelToClientList));
 router.get("/api/v1/master/list/import", requireTestPanelManagement, handleOverLoad(importMasterTestPanelToClientList));
@@ -95,7 +99,7 @@ router.get("/api/v1/test/getLiteraturereview", getTestLiteratureReview);
 router.put("/api/v1/test/getLiteraturereview", requireTestPanelManagement, handleOverLoad(putTestLiteratureReview));
 router.get("/api/v1/test/isLiteraturereview/getLiterature", getLiteratureReviewResult);
 router.post("/api/v1/testpanel/bulkupdate", requireTestPanelManagement, handleOverLoad(postBulkTestPanelUpdate));
-router.put("/api/v1/testpanel/bulkpricing", requireOwnerRole, handleOverLoad(testCatalogController.updateBulkPricing));
+router.put("/api/v1/testpanel/bulkpricing", requireTestPanelPricingAccess, handleOverLoad(testCatalogController.updateBulkPricing));
 router.post("/api/v1/testpanel/list", requireTestPanelManagement, blockWhenMasterCatalogEnforced, handleOverLoad(postTestPanelCreate));
 router.put("/api/v1/testpanel/list", requireTestPanelManagement, handleOverLoad(putTestPanelUpdate));
 router.put("/api/v1/testpanel/qc-requirement", requireTestPanelManagement, testCatalogController.updateQcRequirement);

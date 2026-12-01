@@ -14,7 +14,8 @@ export const staffAccessOperation=(operation:(service:StaffAccessService,req:Req
      }catch(error:any){const statusCode=Number(error?.statusCode)||400;res.status(statusCode).json({success:false,error:{message:error.code?'Unable to save staff access. Reload before retrying.':error.message}});}
 };
 
-export const updateStaffAccessSettings=staffAccessOperation((service,req)=>service.updateManagerStaffCreation(req.body?.managerCreateEnabled));
+export const updateStaffAccessSettings=staffAccessOperation((service,req)=>service.updateManagerStaffSettings(req.body));
+export const updateStaffProfile=staffAccessOperation((service,req)=>service.updateProfile(req.params.id,req.body));
 
 export const switchStaffRole=staffAccessOperation(async(service,req)=>{
      const claims=(req as any).staffClaims;

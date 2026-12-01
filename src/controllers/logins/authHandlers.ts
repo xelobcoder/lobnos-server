@@ -24,6 +24,7 @@ import { verifyPractitionerCredentials } from '../../models/auth/PractitionerLog
 import { recordPortalAudit } from "../../models/patient-portal/PatientPortalAudit";
 import AuthenticationRepository from "../../models/settings/users/AuthenticationRepository";
 import { assertCanManageStaffAccount } from '../../models/auth/StaffAccountAuthority';
+import { StaffAccessService } from '../../models/auth/StaffAccessService';
 
 const recoveryResponse = "If the account and email address are registered, password recovery instructions will be sent.";
 
@@ -183,27 +184,29 @@ export const updatePermissions = async (req: Request, res: Response) => {
 
 export const resetStaffPasswordHandler = async (req: Request<{}, {}, { employeeid: string | number }, { tenantId: string }>, res: Response) => {
 	try {
-		const tenantId = parseInt(req.query.tenantId.toString());
-		const targetEmployeeid = parseInt(req.body.employeeid.toString(), 10);
-		const authUser = (req as any).authUser;
-		const actorEmployeeid = parseInt(authUser?.employeeid?.toString(), 10);
+		const tenantId = parseInt(String(req.query.tenantId || ''), 10);
+		const targetEmployeeid = parseInt(String(req.body?.employeeid || ''), 10);
+		const authUser = getAuthUser(req);
+		const actorEmployeeid = Number(authUser?.employeeid);
 
-		if (isNaN(targetEmployeeid) || isNaN(actorEmployeeid)) {
+		if (!Number.isSafeInteger(targetEmployeeid) || targetEmployeeid <= 0 || !Number.isSafeInteger(actorEmployeeid) || actorEmployeeid <= 0) {
 			return customError("employeeid and authenticated actor are required", 400, res);
 		}
-
-		const connection = await KnexConnection(tenantId);
-		const actorRole = String(authUser?.role || '').toLowerCase();
-		if (!roleAllowed(actorRole, ['admin', 'manager'])) {
+		if (!authUser || !Number.isSafeInteger(tenantId) || tenantId !== authUser.tenantId) {
+			return customError("Authenticated facility context required", 403, res);
+		}
+		if (!roleAllowed(authUser.role, ['admin', 'manager'])) {
 			return customError("Only admin or manager can reset staff passwords", 403, res);
 		}
 
+		const connection = await KnexConnection(authUser.tenantId);
+		const access = new StaffAccessService(connection, authUser);
 		const temporaryPassword = 'Aa7!' + crypto.randomBytes(16).toString("hex");
 		const passwordHash = await bcrypt.hash(temporaryPassword, 10);
 		const updated = await connection.transaction(async trx => {
 			const target = await trx('roles').where({ employeeid: targetEmployeeid }).forUpdate().first();
 			if (!target) return false;
-			await assertCanManageStaffAccount(trx, actorRole, targetEmployeeid);
+			await access.assertProfileEditAllowed(trx, target);
 			await trx('roles').where({ employeeid: targetEmployeeid })
 				.update({ password: passwordHash, password_changed_on: new Date(), updated_on: new Date() });
 			await revokePasswordSessions(trx, 'staff', targetEmployeeid);

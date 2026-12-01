@@ -28,6 +28,14 @@ export function hasTestPanelViewPermission(role: unknown, permissions: unknown):
      return panel.view || panel.manage;
 }
 
+function hasTestPanelPricingPermission(permissions: unknown): boolean {
+     if (typeof permissions === "string" && !permissions.trim()) return false;
+     const parsed: unknown = typeof permissions === "string" ? JSON.parse(permissions) : permissions;
+     if (!parsed || typeof parsed !== "object" || !("testPanelPricing" in parsed)) return false;
+     const pricing = parsed.testPanelPricing;
+     return !!pricing && typeof pricing === "object" && "manage" in pricing && pricing.manage === true;
+}
+
 async function getCurrentStaff(actor: AuthUser) {
      if (!actor.branch) return null;
      const db = await KnexConnection(actor.tenantId);
@@ -54,6 +62,19 @@ export async function canViewTestPanels(actor: AuthUser): Promise<boolean> {
      if (roleAllowed(actor.role, ["admin"])) return true;
      const staff = await getCurrentStaff(actor);
      return !!staff && hasTestPanelViewPermission(staff.role, staff.permissions);
+}
+
+export async function canManageTestPanelPricing(actor: AuthUser): Promise<boolean> {
+     const db = await KnexConnection(actor.tenantId);
+     const staff = await db("roles")
+          .select("role", "permissions", "branch", "activation")
+          .where({ employeeid: actor.employeeid })
+          .first();
+     if (!staff || Number(staff.activation) !== 1 || normalizeRole(staff.role) !== normalizeRole(actor.role)) return false;
+     if (roleAllowed(actor.role, ["admin"]) || isSuperAdminRole(actor.role)) return true;
+     return !!actor.branch
+          && Number(staff.branch) === Number(actor.branch)
+          && hasTestPanelPricingPermission(staff.permissions);
 }
 
 export async function canDelegateTestPanelAccess(actor: AuthUser): Promise<boolean> {
@@ -116,6 +137,29 @@ export async function requireTestPanelManagement(req: Request, res: Response, ne
           return res
                .status(500)
                .json({ status: "error", message: "Unable to verify test-panel permissions", statusCode: 500 });
+     }
+}
+
+export async function requireTestPanelPricingAccess(req: Request, res: Response, next: NextFunction) {
+     const actor = getAuthUser(req);
+     if (!actor) return res.status(401).json({ status: "error", message: "Authentication required", statusCode: 401 });
+     if (!requireFacilityContext(req, res, actor)) return;
+     try {
+          if (!(await canManageTestPanelPricing(actor))) {
+               return res.status(403).json({
+                    status: "error",
+                    message: "Test-panel pricing permission is required",
+                    statusCode: 403,
+               });
+          }
+          return next();
+     } catch (error) {
+          console.error("Unable to verify test-panel pricing permission:", error);
+          return res.status(500).json({
+               status: "error",
+               message: "Unable to verify test-panel pricing permission",
+               statusCode: 500,
+          });
      }
 }
 

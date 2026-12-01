@@ -18,9 +18,11 @@ export async function ensureStaffAccessSchema(db: Knex) {
      if (!await db.schema.hasTable('staff_access_settings')) await db.schema.createTable('staff_access_settings',t=>{
           t.integer('id').unsigned().primary();
           t.boolean('manager_create_enabled').notNullable().defaultTo(false);
+          t.boolean('manager_edit_enabled').notNullable().defaultTo(false);
           t.integer('updated_by').unsigned().nullable();
           t.timestamp('updated_at').defaultTo(db.fn.now());
      });
+     if (!await db.schema.hasColumn('staff_access_settings','manager_edit_enabled')) await db.schema.alterTable('staff_access_settings',t=>t.boolean('manager_edit_enabled').notNullable().defaultTo(false));
      await db('staff_access_settings').insert({id:1,manager_create_enabled:false}).onConflict('id').ignore();
 }
 

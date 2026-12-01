@@ -7,8 +7,9 @@ vi.mock('../database/KnexConnections', () => ({ default: vi.fn() }));
 vi.mock('./authority', () => ({ getAuthUser: (req: Request & { authUser?: unknown }) => req.authUser || null }));
 import KnexConnection from '../database/KnexConnections';
 import { AuthUser } from './authority';
-import { canDelegateTestPanelAccess, canManageTestPanels, canViewTestPanels, hasTestPanelPermission, hasTestPanelViewPermission, requireSuperAdminTestPanelDeletion, requireTestPanelDelegation, requireTestPanelManagement, requireTestPanelView } from './testPanelAuthority';
+import { canDelegateTestPanelAccess, canManageTestPanelPricing, canManageTestPanels, canViewTestPanels, hasTestPanelPermission, hasTestPanelViewPermission, requireSuperAdminTestPanelDeletion, requireTestPanelDelegation, requireTestPanelManagement, requireTestPanelPricingAccess, requireTestPanelView } from './testPanelAuthority';
 import { getTestPanelStaffAccess, updateTestPanelStaffAccess } from '../controllers/testpanel/testPanelStaffAccess';
+import { getTestPanelPricingAccess, updateTestPanelPricingAccess } from '../controllers/testpanel/testPanelPricingAccess';
 import RolesAuditRepository from '../models/settings/users/RolesAuditRepository';
 
 const actor: AuthUser = { employeeid: 7, role: 'scientist', branch: 1, tenantId: 2, email: 'fixture@example.test' };
@@ -24,14 +25,21 @@ async function setup() {
         table.string('role');
         table.integer('branch');
         table.text('permissions');
+        table.integer('activation');
+        table.integer('platform_support');
     });
+    await db.schema.createTable('branch', table => {
+        table.integer('branchid');
+        table.string('name');
+    });
+    await db('branch').insert({ branchid: 1, name: 'Main location' });
     await db.schema.createTable('staff_role_access', table => {
         table.string('id');
         table.integer('employeeid');
         table.string('role');
         table.integer('branchid');
     });
-    await db('roles').insert({ employeeid: 7, username: 'Current Scientist', role: 'scientist', branch: 1, permissions: JSON.stringify({ testPanels: { manage: true } }) });
+    await db('roles').insert({ employeeid: 7, username: 'Current Scientist', role: 'scientist', branch: 1, activation: 1, permissions: JSON.stringify({ testPanels: { manage: true } }) });
     vi.mocked(KnexConnection).mockResolvedValue(db);
     return db;
 }
@@ -78,6 +86,33 @@ describe('delegated test-panel management', () => {
         expect(await canManageTestPanels(actor)).toBe(false);
         await db('roles').delete();
         expect(await canManageTestPanels(actor)).toBe(false);
+    });
+
+    it('requires an active, current-role and current-branch price grant for delegated staff', async () => {
+        const db = await setup();
+        const manager = { ...actor, role: 'manager' };
+        await db('roles').update({ role: 'manager', permissions: JSON.stringify({ testPanels: { manage: true } }) });
+        expect(await canManageTestPanelPricing(manager)).toBe(false);
+
+        await db('roles').update({ permissions: JSON.stringify({ testPanelPricing: { manage: true } }) });
+        expect(await canManageTestPanelPricing(manager)).toBe(true);
+        expect(await canManageTestPanelPricing({ ...manager, branch: 2 })).toBe(false);
+
+        await db('roles').update({ activation: 0 });
+        expect(await canManageTestPanelPricing(manager)).toBe(false);
+
+        await db('roles').update({ activation: 1, role: 'scientist' });
+        expect(await canManageTestPanelPricing(manager)).toBe(false);
+
+        await db('roles').update({ role: 'manager', permissions: 'not-json' });
+        const status = vi.fn().mockReturnThis(), json = vi.fn(), next = vi.fn();
+        await requireTestPanelPricingAccess(
+            { authUser: manager, query: { tenantId: '2' } } as unknown as Request,
+            { status, json } as unknown as Response,
+            next
+        );
+        expect(status).toHaveBeenCalledWith(500);
+        expect(next).not.toHaveBeenCalled();
     });
 
     it('protects panel reads with the explicit view grant', async () => {
@@ -193,6 +228,51 @@ describe('delegated test-panel management', () => {
         expect(status).toHaveBeenLastCalledWith(403);
     });
 
+    it('lets administrators delegate or revoke test-price access without changing other permissions', async () => {
+        const db = await setup();
+        await db('roles').where({ employeeid: 7 }).update({ role: 'admin', username: 'Administrator' });
+        await db('roles').insert({
+            employeeid: 8,
+            username: 'Manager',
+            role: 'manager',
+            branch: 1,
+            activation: 1,
+            permissions: JSON.stringify({ testPanels: { view: true }, billing: { read: true } }),
+        });
+        const audit = vi.spyOn(RolesAuditRepository, 'insertAudit').mockResolvedValue();
+        const response = { json: vi.fn(), status: vi.fn().mockReturnThis() } as unknown as Response;
+
+        await updateTestPanelPricingAccess(
+            { authUser: { ...actor, role: 'admin' }, query: { tenantId: '2' }, body: { employeeid: 8, managePricing: true } } as unknown as Request,
+            response
+        );
+        expect(JSON.parse((await db('roles').where({ employeeid: 8 }).first()).permissions)).toEqual({
+            testPanels: { view: true },
+            billing: { read: true },
+            testPanelPricing: { manage: true },
+        });
+        expect(await canManageTestPanelPricing({ ...actor, employeeid: 8, role: 'manager' })).toBe(true);
+
+        const listed = vi.fn();
+        await getTestPanelPricingAccess(
+            { authUser: { ...actor, role: 'admin' }, query: { tenantId: '2' } } as unknown as Request,
+            { json: listed } as unknown as Response
+        );
+        expect(listed).toHaveBeenCalledWith(expect.objectContaining({
+            result: expect.arrayContaining([
+                expect.objectContaining({ employeeid: 8, branchName: 'Main location', managePricing: true }),
+            ]),
+        }));
+
+        await updateTestPanelPricingAccess(
+            { authUser: { ...actor, role: 'admin' }, query: { tenantId: '2' }, body: { employeeid: 8, managePricing: false } } as unknown as Request,
+            response
+        );
+        expect(JSON.parse((await db('roles').where({ employeeid: 8 }).first()).permissions).testPanelPricing).toEqual({ manage: false });
+        expect(await canManageTestPanelPricing({ ...actor, employeeid: 8, role: 'manager' })).toBe(false);
+        expect(audit).toHaveBeenCalledTimes(2);
+    });
+
     it('rejects missing sessions, tenant mismatch and ungranted direct API requests', async () => {
         const db = await setup();
         const status = vi.fn().mockReturnThis(), json = vi.fn().mockReturnThis(), next = vi.fn();
@@ -235,7 +315,7 @@ describe('delegated test-panel management', () => {
             } else if (/\/api\/v1\/testpanel\/staff-access/.test(line)) {
                 expect(line).toContain('requireTestPanelDelegation');
             } else {
-                expect(line).toMatch(/requireTestPanelManagement|requireOwnerRole/);
+                expect(line).toMatch(/requireTestPanelManagement|requireTestPanelPricingAccess|requireOwnerRole/);
             }
         }
         expect(panelRoutes.find(line => /router\.get\('\/api\/v1\/testpanel\/staff-access'/.test(line))).toContain('requireTestPanelDelegation');
@@ -245,6 +325,10 @@ describe('delegated test-panel management', () => {
         expect(panelRoutes.find(line => /router\.get\("\/api\/v1\/testpanel\/list"/.test(line))).toContain('requireTestPanelView');
         expect(panelRoutes.find(line => /router\.get\("\/api\/v1\/testpanel\/management\/list"/.test(line))).toContain('requireTestPanelView');
         expect(panelRoutes.find(line => /router\.get\("\/api\/v1\/testpanel\/list\/bulk"/.test(line))).not.toContain('requireTestPanelView');
+        expect(panelRoutes.find(line => /router\.put\("\/api\/v1\/testpanel\/bulkpricing"/.test(line))).toContain('requireTestPanelPricingAccess');
+        expect(panelRoutes.find(line => /router\.get\("\/api\/v1\/testpanel\/bulkpricing"/.test(line))).toContain('requireTestPanelPricingAccess');
+        expect(panelRoutes.find(line => /router\.get\('\/api\/v1\/testpanel\/pricing-access'/.test(line))).toContain('requireOwnerRole');
+        expect(panelRoutes.find(line => /router\.put\('\/api\/v1\/testpanel\/pricing-access'/.test(line))).toContain('requireOwnerRole');
         const operations = readFileSync(resolve('src/controllers/operations/route.ts'), 'utf8').split('\n');
         for (const line of operations.filter(line => /router\.(post|put|delete|patch).*\/(multi\/|test\/fields\/category)/.test(line))) {
             expect(line).toContain('requireTestPanelManagement');

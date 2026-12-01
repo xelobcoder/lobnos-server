@@ -7,15 +7,23 @@ import { resetStaffPasswordHandler } from './authHandlers';
 
 describe('administrative password reset session revocation', () => {
      beforeEach(() => vi.clearAllMocks());
-     function setup(failRevoke = false, targetRole = 'scientist') {
+     function setup(failRevoke = false, targetRole = 'scientist', managerEditEnabled = false) {
           const state = { password: 'old-password', refresh_token: 'old-refresh', loggedout: false };
           const filters: Array<Record<string, unknown>> = [];
           const trx = (table: string) => {
+               if (table === 'staff_access_settings') {
+                    const query: any = {
+                         where: () => query,
+                         forUpdate: () => query,
+                         first: async () => ({ manager_edit_enabled: managerEditEnabled }),
+                    };
+                    return query;
+               }
                const query = {
                     select: () => table === 'staff_role_access' ? Promise.resolve([]) : query,
                     where: (filter: Record<string, unknown>) => { filters.push(filter); return query; },
                     forUpdate: () => query,
-                    first: async () => ({ employeeid: 42, role: targetRole, platform_support: 0 }),
+                    first: async () => ({ employeeid: 42, role: targetRole, branch: 1, platform_support: 0 }),
                     update: async (changes: any) => {
                          if (table === 'loginlogs' && failRevoke) throw new Error('Revocation failed');
                          Object.assign(state, changes);
@@ -31,7 +39,7 @@ describe('administrative password reset session revocation', () => {
           });
           mocks.connect.mockResolvedValue({ transaction });
           const req: any = { query: { tenantId: '3' }, body: { employeeid: '42' },
-               authUser: { employeeid: 1, tenantId: 3, role: 'admin' } };
+               authUser: { employeeid: 1, tenantId: 3, branch: 1, role: 'admin' } };
           const res: any = { status: vi.fn().mockReturnThis(), send: vi.fn(), json: vi.fn() };
           return { state, filters, transaction, req, res };
      }
@@ -63,6 +71,19 @@ describe('administrative password reset session revocation', () => {
           await resetStaffPasswordHandler(req, res);
           expect(transaction).not.toHaveBeenCalled();
           expect(res.status).toHaveBeenCalledWith(403);
+     });
+
+     it('requires explicit manager profile-edit delegation before resetting a staff password', async () => {
+          const denied = setup();
+          denied.req.authUser.role = 'manager';
+          await resetStaffPasswordHandler(denied.req, denied.res);
+          expect(denied.res.status).toHaveBeenCalledWith(403);
+          expect(denied.state.password).toBe('old-password');
+
+          const allowed = setup(false, 'scientist', true);
+          allowed.req.authUser.role = 'manager';
+          await resetStaffPasswordHandler(allowed.req, allowed.res);
+          expect(allowed.res.send).toHaveBeenCalledWith(expect.objectContaining({ status: 'success', temporaryPassword: expect.any(String) }));
      });
 
      it('prevents managers and administrators from resetting a super-administrator password', async () => {
