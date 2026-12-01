@@ -151,6 +151,29 @@ async function ensureAccountingSchemaForTenant(tenantId: number): Promise<void> 
      await seedAccountsFromConfig(tenantId);
 }
 
+async function ensureFinalizedClosureUpdateTrigger(knex: Knex): Promise<void> {
+     const columnResult = await knex.raw('SHOW COLUMNS FROM ??', ['financial_day_closures']);
+     const columnRows = Array.isArray(columnResult?.[0]) ? columnResult[0] : columnResult;
+     const columns = (Array.isArray(columnRows) ? columnRows : [])
+          .map((column: { Field?: unknown }) => String(column.Field || ''))
+          .filter(Boolean);
+     if (!columns.includes('period_start_date') || !columns.includes('period_end_date')) {
+          throw new Error('Financial closure range columns are required before installing finalization protection');
+     }
+
+     const quote = (identifier: string) => `\`${identifier.replace(/`/g, '``')}\``;
+     const startBackfill = '(OLD.period_start_date IS NULL AND NEW.period_start_date <=> OLD.financial_date)';
+     const endBackfill = '(OLD.period_end_date IS NULL AND NEW.period_end_date <=> OLD.financial_date)';
+     const rangeBackfill = `((OLD.period_start_date <=> NEW.period_start_date) OR ${startBackfill}) AND ((OLD.period_end_date <=> NEW.period_end_date) OR ${endBackfill}) AND (${startBackfill} OR ${endBackfill})`;
+     const unchanged = columns
+          .filter(column => column !== 'period_start_date' && column !== 'period_end_date')
+          .map(column => `OLD.${quote(column)} <=> NEW.${quote(column)}`);
+     const allowedBackfill = [rangeBackfill, ...unchanged].join(' AND ');
+
+     await knex.raw('DROP TRIGGER IF EXISTS trg_fin_closure_finalized_update');
+     await knex.raw(`CREATE TRIGGER trg_fin_closure_finalized_update BEFORE UPDATE ON financial_day_closures FOR EACH ROW BEGIN IF OLD.status = 'finalized' AND NOT (${allowedBackfill}) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_DAY_FINALIZED'; END IF; END`);
+}
+
 async function ensureFinancialFinalizationTables(tenantId: number): Promise<void> {
      const knex = await KnexConnection(tenantId);
 
@@ -195,6 +218,7 @@ async function ensureFinancialFinalizationTables(tenantId: number): Promise<void
           if (!(await knex.schema.hasColumn('financial_day_closures', 'period_end_date'))) {
                await knex.schema.alterTable('financial_day_closures', table => table.date('period_end_date').nullable());
           }
+          await ensureFinalizedClosureUpdateTrigger(knex);
           await knex('financial_day_closures').whereNull('period_start_date').update({ period_start_date: knex.ref('financial_date') });
           await knex('financial_day_closures').whereNull('period_end_date').update({ period_end_date: knex.ref('financial_date') });
           await knex.schema.alterTable('financial_day_closures', table => {
@@ -457,9 +481,8 @@ export async function ensureFinancialFinalizationTriggers(tenantId: number): Pro
           await knex.raw(`CREATE TRIGGER ${prefix}_delete BEFORE DELETE ON ${tableName} FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'IMMUTABLE_AUDIT_RECORD'`);
      }
 
-     await knex.raw('DROP TRIGGER IF EXISTS trg_fin_closure_finalized_update');
      await knex.raw('DROP TRIGGER IF EXISTS trg_fin_closure_delete');
-     await knex.raw("CREATE TRIGGER trg_fin_closure_finalized_update BEFORE UPDATE ON financial_day_closures FOR EACH ROW BEGIN IF OLD.status = 'finalized' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_DAY_FINALIZED'; END IF; END");
+     await ensureFinalizedClosureUpdateTrigger(knex);
      await knex.raw("CREATE TRIGGER trg_fin_closure_delete BEFORE DELETE ON financial_day_closures FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_DAY_CLOSE_DELETE_FORBIDDEN'");
 }
 
