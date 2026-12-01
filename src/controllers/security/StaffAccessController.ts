@@ -11,8 +11,10 @@ export const staffAccessOperation=(operation:(service:StaffAccessService,req:Req
      try{
           const service=new StaffAccessService(await KnexConnection(actor.tenantId),actor);
           res.json({success:true,data:await operation(service,req)});
-     }catch(error:any){res.status(400).json({success:false,error:{message:error.code?'Unable to save staff access. Reload before retrying.':error.message}});}
+     }catch(error:any){const statusCode=Number(error?.statusCode)||400;res.status(statusCode).json({success:false,error:{message:error.code?'Unable to save staff access. Reload before retrying.':error.message}});}
 };
+
+export const updateStaffAccessSettings=staffAccessOperation((service,req)=>service.updateManagerStaffCreation(req.body?.managerCreateEnabled));
 
 export const switchStaffRole=staffAccessOperation(async(service,req)=>{
      const claims=(req as any).staffClaims;

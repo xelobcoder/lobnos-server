@@ -15,6 +15,13 @@ export async function ensureStaffAccessSchema(db: Knex) {
           t.text('details').notNullable(); t.timestamp('created_at').defaultTo(db.fn.now());
           t.index(['employeeid','created_at']);
      });
+     if (!await db.schema.hasTable('staff_access_settings')) await db.schema.createTable('staff_access_settings',t=>{
+          t.integer('id').unsigned().primary();
+          t.boolean('manager_create_enabled').notNullable().defaultTo(false);
+          t.integer('updated_by').unsigned().nullable();
+          t.timestamp('updated_at').defaultTo(db.fn.now());
+     });
+     await db('staff_access_settings').insert({id:1,manager_create_enabled:false}).onConflict('id').ignore();
 }
 
 export function staffAccessVersionMatches(claims: any, row: any) {

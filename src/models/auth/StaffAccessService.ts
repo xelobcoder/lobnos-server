@@ -1,14 +1,16 @@
 import { requireStrongPassword } from './PasswordPolicy';
 import { randomUUID } from 'crypto';
 import bcrypt from 'bcrypt';
-import { isSuperAdminRole, roleAllowed } from '../../middleware/roles';
+import { normalizeRole, roleAllowed } from '../../middleware/roles';
 import { AuthUser } from '../../middleware/authority';
 import { staffAccessVersionMatches } from './StaffAccessSchema';
 import {formatLoginUsername} from './TenantLoginDirectory';
 import {revokePasswordSessions} from './passwordSessions';
+import { assertCanManageStaffAccount } from './StaffAccountAuthority';
 
 export const PHARMACY_STAFF_ROLES=['pharmacy_manager','pharmacy_accountant','pharmacy_cashier','pharmacy_storekeeper','pharmacy_dispensary_officer','pharmacist','pharmacy_doctor','pharmacy_nurse'];
 export const STAFF_ROLES=['admin','manager','scientist','sonographer','head_of_laboratory','head_of_imaging','phelobotomist','customer service representative','cashier','accountant','storekeeper','marketer','doctor','medical_officer','consultant','nurse',...PHARMACY_STAFF_ROLES];
+export const MANAGER_CREATABLE_STAFF_ROLES=STAFF_ROLES.filter(role=>!['admin','manager','pharmacy_manager'].includes(role));
 const owner=(role:string)=>roleAllowed(role,['admin']);
 const id=(value:any)=>{if(!Number.isSafeInteger(Number(value))||Number(value)<=0)throw Error('Select a valid employee or location');return Number(value);};
 const text=(value:any,label:string,max=100)=>{if(typeof value!=='string'||!value.trim()||value.trim().length>max)throw Error('Enter a valid '+label);return value.trim();};
@@ -16,10 +18,28 @@ const text=(value:any,label:string,max=100)=>{if(typeof value!=='string'||!value
 export class StaffAccessService {
      constructor(private db:any,private actor:AuthUser) {}
      private manage(){if(!owner(this.actor.role)&&!roleAllowed(this.actor.role,['pharmacy_manager']))throw Error('Staff administration permission is required');}
+     private async managerCreationEnabled(db=this.db,lock=false){
+          let query=db('staff_access_settings').where({id:1});
+          if(lock)query=query.forUpdate();
+          const settings=await query.first();
+          return Number(settings?.manager_create_enabled)===1;
+     }
      private allowed(role:string,branch:number){
           this.manage();
           if(!STAFF_ROLES.includes(role))throw Error('Select a supported staff role');
           if(!owner(this.actor.role)&&(!PHARMACY_STAFF_ROLES.includes(role)||role==='pharmacy_manager'||branch!==Number(this.actor.branch)))throw Error('Pharmacy managers may assign operational pharmacy roles only in their own location');
+     }
+     private async allowCreate(role:string,branch:number,db=this.db){
+          if(!STAFF_ROLES.includes(role))throw Error('Select a supported staff role');
+          if(owner(this.actor.role))return;
+          const actorRole=normalizeRole(this.actor.role);
+          if(actorRole==='manager'){
+               if(!await this.managerCreationEnabled(db,true))throw Error('Manager staff creation is disabled by an administrator');
+               if(!MANAGER_CREATABLE_STAFF_ROLES.includes(role)||branch!==Number(this.actor.branch))throw Error('Managers may create operational staff accounts only in their own location');
+               return;
+          }
+          if(actorRole==='pharmacymanager'&&PHARMACY_STAFF_ROLES.includes(role)&&role!=='pharmacy_manager'&&branch===Number(this.actor.branch))return;
+          throw Error('Staff administration permission is required');
      }
      private async event(trx:any,employeeid:number,action:string,details:any){await trx('staff_access_events').insert({id:randomUUID(),employeeid,performed_by:this.actor.employeeid,action,details:JSON.stringify(details),created_at:new Date()});}
      private async assignments(trx:any,row:any){
@@ -30,7 +50,7 @@ export class StaffAccessService {
      }
      private async manageableEmployee(trx:any,row:any){
           const assignments=await this.assignments(trx,row);
-          if(assignments.some((a:any)=>isSuperAdminRole(a.role))&&!isSuperAdminRole(this.actor.role))throw Error('Only a platform administrator may change this account');
+          await assertCanManageStaffAccount(trx,this.actor.role,row.employeeid);
           if(owner(this.actor.role))return;
           if(assignments.some((a:any)=>Number(a.branchid)!==Number(this.actor.branch)||!PHARMACY_STAFF_ROLES.includes(a.role)||a.role==='pharmacy_manager'))throw Error('Only an administrator may change this employee’s assignments');
      }
@@ -41,14 +61,22 @@ export class StaffAccessService {
           return {active:{role:row.role,branchid:row.branch},assignments:(await this.assignments(this.db,row)).map((a:any)=>({...a,branchName:branches.find((b:any)=>Number(b.branchid)===Number(a.branchid))?.name||`Location ${a.branchid}`}))};
      }
      async directory(){
-          this.manage();
-          const q=this.db('roles').select('employeeid','username','email','role','branch','activation','login_username');
-          if(!owner(this.actor.role))q.where({branch:this.actor.branch}).whereIn('role',PHARMACY_STAFF_ROLES);
+          return this.db.transaction(async(trx:any)=>{
+          const actorRole=normalizeRole(this.actor.role);
+          const manager=actorRole==='manager';
+          const pharmacyManager=actorRole==='pharmacymanager';
+          const managerCreateEnabled=manager?await this.managerCreationEnabled(trx):false;
+          if(!owner(this.actor.role)&&!pharmacyManager&&!manager)throw Error('Staff administration permission is required');
+          if(manager&&!managerCreateEnabled)return {people:[],branches:[],roles:[],canCreateStaff:false,managerCreateEnabled:false};
+          const q=trx('roles').select('employeeid','username','email','role','branch','activation','login_username');
+          const managerRoles=pharmacyManager?PHARMACY_STAFF_ROLES.filter(r=>r!=='pharmacy_manager'):MANAGER_CREATABLE_STAFF_ROLES;
+          if(!owner(this.actor.role))q.where({branch:this.actor.branch}).whereIn('role',manager?managerRoles:PHARMACY_STAFF_ROLES);
           const people=await q;
-          const assignments=people.length?await this.db('staff_role_access').whereIn('employeeid',people.map((p:any)=>p.employeeid)):[];
-          const branches=await this.db('branch').select('branchid','name');
+          const assignments=people.length?await trx('staff_role_access').whereIn('employeeid',people.map((p:any)=>p.employeeid)):[];
+          const branches=await trx('branch').select('branchid','name');
           const directory=people.map((p:any)=>({...p,assignments:assignments.filter((a:any)=>Number(a.employeeid)===Number(p.employeeid)).length?assignments.filter((a:any)=>Number(a.employeeid)===Number(p.employeeid)):[{id:'default',role:p.role,branchid:p.branch,is_default:true}]}));
-          return {people:owner(this.actor.role)?directory:directory.filter((p:any)=>p.assignments.every((a:any)=>Number(a.branchid)===Number(this.actor.branch)&&PHARMACY_STAFF_ROLES.includes(a.role)&&a.role!=='pharmacy_manager')),branches:owner(this.actor.role)?branches:branches.filter((b:any)=>Number(b.branchid)===Number(this.actor.branch)),roles:owner(this.actor.role)?STAFF_ROLES:PHARMACY_STAFF_ROLES.filter(r=>r!=='pharmacy_manager')};
+          return {people:owner(this.actor.role)?directory:directory.filter((p:any)=>p.assignments.every((a:any)=>Number(a.branchid)===Number(this.actor.branch)&&(manager?managerRoles:PHARMACY_STAFF_ROLES).includes(a.role)&&(!pharmacyManager||a.role!=='pharmacy_manager'))),branches:owner(this.actor.role)?branches:branches.filter((b:any)=>Number(b.branchid)===Number(this.actor.branch)),roles:owner(this.actor.role)?STAFF_ROLES:manager?managerRoles:PHARMACY_STAFF_ROLES.filter(r=>r!=='pharmacy_manager'),canCreateStaff:owner(this.actor.role)||pharmacyManager||managerCreateEnabled,managerCreateEnabled:owner(this.actor.role)?await this.managerCreationEnabled(trx):managerCreateEnabled};
+          });
      }
      async grant(employeeid:any,input:any){
           const target=id(employeeid),branch=id(input.branchid),role=text(input.role,'role');this.allowed(role,branch);
@@ -129,7 +157,7 @@ export class StaffAccessService {
           });
      }
      async create(input:any,platformId:string){
-          const role=text(input.role,'role'),branch=id(input.branchid);this.allowed(role,branch);
+          const role=text(input.role,'role'),branch=id(input.branchid);
           const username=text(input.name,'full name'),email=text(input.email,'email',200).toLowerCase(),mobile=text(input.mobile,'mobile number',10);
           if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Enter a valid email address');
           if(!/^\+?\d{7,10}$/.test(mobile))throw Error('Enter a mobile number of 7–10 digits');
@@ -137,6 +165,7 @@ export class StaffAccessService {
           if(!/^\d{4}$/.test(String(input.pin||'')))throw Error('Enter a four-digit financial PIN');
           const password=await bcrypt.hash(input.password,10),pin_hash=await bcrypt.hash(String(input.pin),10);
           return this.db.transaction(async(trx:any)=>{
+               await this.allowCreate(role,branch,trx);
                if(!await trx('branch').where({branchid:branch}).first())throw Error('Location not found');
                if(await trx('roles').where({email}).first())throw Error('A staff account already uses this email. Assign another role to that account instead.');
                if(await trx('roles').where({mobile}).first())throw Error('This mobile number is already linked to a staff account. Assign another role to that account instead.');
@@ -145,6 +174,17 @@ export class StaffAccessService {
                await trx('roles').where({employeeid}).update({login_username});
                await trx('staff_role_access').insert({id:randomUUID(),employeeid,role,branchid:branch,is_default:true,granted_by:this.actor.employeeid});
                await this.event(trx,employeeid,'staff_created',{role,branchid:branch});return {employeeid,username,email,loginUsername:login_username};
+          });
+     }
+     async updateManagerStaffCreation(enabled:any){
+          if(!owner(this.actor.role))throw Object.assign(new Error('Only an administrator may change manager staff creation settings'),{statusCode:403});
+          if(typeof enabled!=='boolean')throw Error('Choose whether managers may create staff accounts');
+          return this.db.transaction(async(trx:any)=>{
+               if(!await trx('staff_access_settings').where({id:1}).forUpdate().first())throw Error('Staff access settings are unavailable');
+               const updated=await trx('staff_access_settings').where({id:1}).update({manager_create_enabled:enabled?1:0,updated_by:this.actor.employeeid,updated_at:new Date()});
+               if(!updated)throw Error('Staff access settings are unavailable');
+               await this.event(trx,this.actor.employeeid,'manager_staff_creation_setting_updated',{managerCreateEnabled:enabled});
+               return {managerCreateEnabled:enabled};
           });
      }
 }

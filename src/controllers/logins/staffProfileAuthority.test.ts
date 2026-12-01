@@ -1,11 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Request, Response } from 'express';
-const mocks = vi.hoisted(() => ({ update: vi.fn().mockResolvedValue(1) }));
+const mocks = vi.hoisted(() => ({ update: vi.fn().mockResolvedValue(1), connect: vi.fn() }));
 vi.mock('../../LobnosAuth/createAccount', () => ({ updateUserBasicInfo: mocks.update, deleteAccount: vi.fn() }));
+vi.mock('../../database/KnexConnections', () => ({ default: mocks.connect }));
 vi.mock('../../hooks/logger', () => ({ default: { error: vi.fn() } }));
 import { updateBasicInfo } from './authHandlers';
 
-function fixture(role = 'scientist') {
+function fixture(role = 'scientist', otherTargetRole = 'sonographer') {
+    const connection = (table: string) => {
+        let employeeid = 0;
+        if (table === 'staff_role_access') {
+            return { where: () => ({ select: async () => [] }) };
+        }
+        const query: any = {
+            select: () => query,
+            where: (filter: any) => { employeeid = filter.employeeid; return query; },
+            first: async () => ({ employeeid, role: employeeid === 7 ? role : otherTargetRole, platform_support: 0 }),
+        };
+        return query;
+    };
+    mocks.connect.mockResolvedValue(connection);
     const req = {
         authUser: { employeeid: 7, role, branch: 1, tenantId: 2 },
         query: { tenantId: '2', isUser: 'false' },
@@ -39,6 +53,18 @@ describe('legacy staff profile edit authority', () => {
         Object.assign(f.req.body, { employeeid: '8', role: 'sonographer', branch: '9' });
         await f.run();
         expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ employeeid: '8', role: 'sonographer', branch: '9' }), 2, false);
+    });
+    it('prevents administrators from editing platform administrators or promoting staff to that role', async () => {
+        const protectedTarget = fixture('admin', 'super-admin');
+        Object.assign(protectedTarget.req.body, { employeeid: '8', role: 'scientist' });
+        await protectedTarget.run();
+        expect(protectedTarget.res.status).toHaveBeenCalledWith(403);
+
+        const promotion = fixture('admin');
+        Object.assign(promotion.req.body, { employeeid: '8', role: 'super-admin' });
+        await promotion.run();
+        expect(promotion.res.status).toHaveBeenCalledWith(403);
+        expect(mocks.update).not.toHaveBeenCalled();
     });
     it('requires an authenticated session before editing staff information', async () => {
         const res = { status: vi.fn().mockReturnThis(), send: vi.fn() };

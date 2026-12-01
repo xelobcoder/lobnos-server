@@ -7,14 +7,15 @@ import { resetStaffPasswordHandler } from './authHandlers';
 
 describe('administrative password reset session revocation', () => {
      beforeEach(() => vi.clearAllMocks());
-     function setup(failRevoke = false) {
+     function setup(failRevoke = false, targetRole = 'scientist') {
           const state = { password: 'old-password', refresh_token: 'old-refresh', loggedout: false };
           const filters: Array<Record<string, unknown>> = [];
           const trx = (table: string) => {
                const query = {
+                    select: () => table === 'staff_role_access' ? Promise.resolve([]) : query,
                     where: (filter: Record<string, unknown>) => { filters.push(filter); return query; },
                     forUpdate: () => query,
-                    first: async () => ({ employeeid: 42 }),
+                    first: async () => ({ employeeid: 42, role: targetRole, platform_support: 0 }),
                     update: async (changes: any) => {
                          if (table === 'loginlogs' && failRevoke) throw new Error('Revocation failed');
                          Object.assign(state, changes);
@@ -62,5 +63,25 @@ describe('administrative password reset session revocation', () => {
           await resetStaffPasswordHandler(req, res);
           expect(transaction).not.toHaveBeenCalled();
           expect(res.status).toHaveBeenCalledWith(403);
+     });
+
+     it('prevents managers and administrators from resetting a super-administrator password', async () => {
+          for (const actorRole of ['manager', 'admin']) {
+               const { req, res, transaction } = setup(false, 'super-admin');
+               req.authUser.role = actorRole;
+               await resetStaffPasswordHandler(req, res);
+               expect(transaction).toHaveBeenCalledOnce();
+               expect(res.status).toHaveBeenCalledWith(403);
+               expect(res.send).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'success' }));
+          }
+     });
+
+     it('prevents a manager from resetting an administrator account', async () => {
+          const { req, res, transaction } = setup(false, 'admin');
+          req.authUser.role = 'manager';
+          await resetStaffPasswordHandler(req, res);
+          expect(transaction).toHaveBeenCalledOnce();
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.send).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'success' }));
      });
 });

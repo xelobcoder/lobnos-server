@@ -23,7 +23,7 @@ import { changeStaffPasswordHandler, requestPasswordResetOtp, resetPasswordWithO
 import { licenseMode } from "../../licensing/storage";
 import { requireOwnerRole } from "../../middleware/authority";
 import { customError } from "../../hooks/helper";
-import {staffAccessOperation as staffAccess,switchStaffRole,refreshStaffRoleSession} from './StaffAccessController';
+import {staffAccessOperation as staffAccess,switchStaffRole,refreshStaffRoleSession,updateStaffAccessSettings} from './StaffAccessController';
 import {TenantRegistry} from '../../models/Tenancy/TenantRegistry';
 import {getAuthUser} from '../../middleware/authority';
 import { securityActivity } from './SecurityActivityController';
@@ -65,6 +65,7 @@ router.post('/api/v1/prime/switch-role',checkTokenExists,switchStaffRole);
 router.post('/api/v1/prime/refresh-role-session',checkTokenExists,refreshStaffRoleSession);
 router.get('/api/v1/prime/staff-access',checkTokenExists,staffAccess(s=>s.directory()));
 router.post('/api/v1/prime/staff-access',checkTokenExists,staffAccess(async(s,r)=>s.create(r.body,(await new TenantRegistry().requireTenant(getAuthUser(r)!.tenantId)).platformId)));
+router.put('/api/v1/prime/staff-access/settings',checkTokenExists,updateStaffAccessSettings);
 router.post('/api/v1/prime/staff-access/:id/roles',checkTokenExists,staffAccess((s,r)=>s.grant(r.params.id,r.body)));
 router.post('/api/v1/prime/staff-access/:id/activation',checkTokenExists,staffAccess((s,r)=>s.activation(r.params.id,r.body)));
 router.delete('/api/v1/prime/staff-access/:id/roles/:assignmentId',checkTokenExists,staffAccess((s,r)=>s.revoke(r.params.id,String(r.params.assignmentId))));

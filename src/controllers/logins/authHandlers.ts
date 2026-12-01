@@ -1,7 +1,7 @@
 import { consultationDb } from '../../models/consultation/ConsultationSchema';
 import { Request, Response } from "express";
 import User from '../../LobnosAuth/user'
-import { normalizeRole, roleAllowed } from '../../middleware/roles';
+import { canManageStaffAccountRole, normalizeRole, roleAllowed } from '../../middleware/roles';
 import { getAuthUser } from '../../middleware/authority';
 import logger from "../../hooks/logger";
 import { getAllLogins, getAUser, createNewAccount, deleteAccount, updateUserBasicInfo, activateAUser, getPermissions, updateUserPermission, UserRequest, NewAccountRequest } from "../../LobnosAuth/createAccount";
@@ -23,6 +23,7 @@ import { LoginCooldownError } from '../../models/auth/LoginAttemptSecurity';
 import { verifyPractitionerCredentials } from '../../models/auth/PractitionerLoginSecurity';
 import { recordPortalAudit } from "../../models/patient-portal/PatientPortalAudit";
 import AuthenticationRepository from "../../models/settings/users/AuthenticationRepository";
+import { assertCanManageStaffAccount } from '../../models/auth/StaffAccountAuthority';
 
 const recoveryResponse = "If the account and email address are registered, password recovery instructions will be sent.";
 
@@ -93,7 +94,7 @@ const passwordMatches = async (password: string, storedPassword: string, isUpdat
 };
 
 
-export const getLogins = async (request: Request<{}, {}, {}, { count: number, page: number, sortby: 'ASC' | 'DESC', name: string, email: string, role: string, tenantId: string }>, response: Response) => {
+export const getLogins = async (request: Request<{}, {}, {}, { count: number, page: number, sortby: 'ASC' | 'DESC', name: string, email: string, role: string, contact: string, tenantId: string }>, response: Response) => {
 	try {
 		const tenantIdP = parseInt(request.query.tenantId)
 		const result = await getAllLogins(tenantIdP, request.query);
@@ -143,6 +144,15 @@ export const updateBasicInfo = async (req: Request, res: Response) => {
 			|| (body.role !== undefined && normalizeRole(body.role) !== normalizeRole(actor.role))
 			|| (body.branch !== undefined && Number(body.branch) !== Number(actor.branch))
 		)) return customError('Only an administrator may change staff roles, locations or other accounts', 403, res);
+		const targetEmployeeid = owner ? Number(body.employeeid) : actor.employeeid;
+		try {
+			await assertCanManageStaffAccount(await KnexConnection(actor.tenantId), actor.role, targetEmployeeid);
+		} catch (error: any) {
+			return customError(error?.message || 'You do not have permission to change this staff account', Number(error?.statusCode) || 403, res);
+		}
+		if (body.role !== undefined && !canManageStaffAccountRole(actor.role, body.role)) {
+			return customError('You cannot assign a role with equal or higher privileges', 403, res);
+		}
 		const isUser = !owner || req.query.isUser == "1" || req.query.isUser === 'true';
 		const update = owner ? body : { ...body, employeeid: actor.employeeid, role: actor.role, branch: actor.branch };
 		const response = await updateUserBasicInfo(update, actor.tenantId, isUser);
@@ -192,7 +202,8 @@ export const resetStaffPasswordHandler = async (req: Request<{}, {}, { employeei
 		const passwordHash = await bcrypt.hash(temporaryPassword, 10);
 		const updated = await connection.transaction(async trx => {
 			const target = await trx('roles').where({ employeeid: targetEmployeeid }).forUpdate().first();
-			if (!target || Number(target.platform_support) === 1) return false;
+			if (!target) return false;
+			await assertCanManageStaffAccount(trx, actorRole, targetEmployeeid);
 			await trx('roles').where({ employeeid: targetEmployeeid })
 				.update({ password: passwordHash, password_changed_on: new Date(), updated_on: new Date() });
 			await revokePasswordSessions(trx, 'staff', targetEmployeeid);
@@ -207,6 +218,7 @@ export const resetStaffPasswordHandler = async (req: Request<{}, {}, { employeei
 			temporaryPassword,
 		});
 	} catch (error) {
+		if (Number((error as any)?.statusCode)) return customError((error as any).message, Number((error as any).statusCode), res);
 		logger.error(error);
 		responseError(res);
 	}

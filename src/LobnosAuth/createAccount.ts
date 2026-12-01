@@ -10,6 +10,7 @@ import KnexConnection from "../database/KnexConnections";
 import { NotificationDispatcher } from "../models/application/notifications/services/NotificationDispatcher";
 import { formatTenantLoginUsername } from "../models/auth/TenantLoginUsername";
 import { getAuthUser } from "../middleware/authority";
+import { assertCanManageStaffAccount } from "../models/auth/StaffAccountAuthority";
 
 export interface UserRequest extends Request {
      body: {
@@ -180,11 +181,12 @@ const getAllLogins = async (tenantId: number, records: {
      name: string,
      email: string,
      role: string,
+     contact: string,
      sortby: 'ASC' | 'DESC',
      page: number,
      count: number
 }): Promise<any[] | any> => {
-     const { name, email, role, sortby = 'DESC', page, count } = records
+     const { name, email, role, contact, sortby = 'DESC', page, count } = records
      try {
           let query = `
       SELECT
@@ -192,6 +194,7 @@ const getAllLogins = async (tenantId: number, records: {
         rl.username,
      rl.role,
         rl.email,
+        rl.mobile,
         rl.branch,
         b.name AS branchname,
         rl.emailAuthenticated,
@@ -213,8 +216,13 @@ const getAllLogins = async (tenantId: number, records: {
           }
 
           if (role) {
-               conditions.push("rl.role = ?");
-               vals.push(role);
+               conditions.push("rl.role LIKE ?");
+               vals.push(`%${role}%`);
+          }
+
+          if (contact) {
+               conditions.push("rl.mobile LIKE ?");
+               vals.push(`%${contact}%`);
           }
 
           if (conditions.length > 0) {
@@ -223,7 +231,8 @@ const getAllLogins = async (tenantId: number, records: {
 
 
           if (count && page) {
-               query += ` ORDER BY rl.employeeid ${sortby} LIMIT ? OFFSET ?`;
+               const direction = String(sortby).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+               query += ` ORDER BY rl.employeeid ${direction} LIMIT ? OFFSET ?`;
           }
 
 
@@ -250,6 +259,7 @@ const deleteAccount = async (req: UserRequest, res: Response): Promise<void> => 
      const tenantId = parseInt(req.query.tenantId);
      const conn = await KnexConnection(tenantId);
      const targetEmployeeid = parseInt(id.toString(), 10);
+     if (!await requireStaffTargetAccess(req, conn, targetEmployeeid, res)) return;
      const oldRow = await conn("roles")
           .select([
                "employeeid",
@@ -294,6 +304,21 @@ const deleteAccount = async (req: UserRequest, res: Response): Promise<void> => 
                status: "success",
                message: "",
           });
+     }
+};
+
+const requireStaffTargetAccess = async (req: Request, db: any, targetEmployeeid: number, res: Response): Promise<boolean> => {
+     const actor = getAuthUser(req);
+     if (!actor) {
+          customError('Authentication required', 401, res);
+          return false;
+     }
+     try {
+          await assertCanManageStaffAccount(db, actor.role, targetEmployeeid);
+          return true;
+     } catch (error: any) {
+          customError(error?.message || 'You do not have permission to change this staff account', Number(error?.statusCode) || 403, res);
+          return false;
      }
 };
 
@@ -448,6 +473,7 @@ const activateAUser = async (req: UserRequest, res: Response) => {
           const tenantId = parseInt(req.query.tenantId);
           const conn = await KnexConnection(tenantId);
           const targetEmployeeid = parseInt(id.toString(), 10);
+          if (!await requireStaffTargetAccess(req, conn, targetEmployeeid, res)) return;
           const oldRow = await conn("roles")
                .select([
                     "employeeid",
@@ -552,6 +578,7 @@ const updateUserPermission = async (req: UserRequest, res: Response): Promise<vo
           const conn = await KnexConnection(tenantId);
           const targetEmployeeid = parseInt(id!, 10);
           if (!Number.isSafeInteger(targetEmployeeid) || targetEmployeeid <= 0) return customError('A valid employee ID is required', 400, res);
+          if (!await requireStaffTargetAccess(req, conn, targetEmployeeid, res)) return;
           if (!permissions || typeof permissions !== 'object' || Array.isArray(permissions)) return customError('Permissions must be an object', 400, res);
           if ('testPanels' in permissions) {
                const panel = permissions.testPanels;
