@@ -47,7 +47,7 @@ beforeEach(async () => {
        CREATE TABLE new_patients(patientid INTEGER PRIMARY KEY,firstname TEXT,middlename TEXT,lastname TEXT,fullpatientid TEXT);
        CREATE TABLE acc_subledger_entries(id INTEGER PRIMARY KEY,ledger TEXT,party_type TEXT,party_id INTEGER,party_name TEXT,document_type TEXT,document_ref TEXT,document_date TEXT,due_date TEXT,amount NUMERIC,gross_amount NUMERIC,tax_amount NUMERIC,source_module TEXT,source_table TEXT,source_ref TEXT,branchid INTEGER,created_at TEXT,UNIQUE(ledger,source_table,source_ref));
        CREATE TABLE acc_periods(period_code TEXT,status TEXT);
-       CREATE TABLE financial_day_closures(id INTEGER PRIMARY KEY,branchid INTEGER,financial_date TEXT,timezone TEXT,status TEXT,workflow_version INTEGER,created_by INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(branchid,financial_date));
+       CREATE TABLE financial_day_closures(id INTEGER PRIMARY KEY,branchid INTEGER,financial_date TEXT,close_type TEXT DEFAULT 'daily',period_start_date TEXT,period_end_date TEXT,timezone TEXT,status TEXT,workflow_version INTEGER,created_by INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(branchid,close_type,period_start_date,period_end_date));
        CREATE TABLE financial_historical_locks(id INTEGER PRIMARY KEY,branchid INTEGER,start_date TEXT,end_date TEXT);
        CREATE TABLE financial_record_locks(source_table TEXT,source_ref TEXT);
        CREATE TABLE test_postings(id INTEGER PRIMARY KEY,payload TEXT);

@@ -10,6 +10,7 @@ import { PrimeSqlErrorHandler } from '../../hooks/utility';
 import { customError } from '../../hooks/helper';
 import { NotificationDispatcher } from '../../models/application/notifications/services/NotificationDispatcher';
 import { payrollProcessingOutcome } from '../../services/payroll/PayrollProcessingOutcome';
+import { AccountingError } from '../../accountingModule/errors/AccountingErrors';
 
 /**
  * Create new payroll period
@@ -452,7 +453,16 @@ export const reversePayrollPeriodHandler = async (req: Request, res: Response) =
                result
           });
      } catch (error) {
-          customError("Error reversing payroll period" + error, 404, res);
+          if (error instanceof AccountingError) {
+               return res.status(error.statusCode).json({
+                    status: 'error',
+                    statusCode: error.statusCode,
+                    code: error.code,
+                    message: error.message,
+               });
+          }
+
+          customError('Error reversing payroll period', 500, res);
      }
 };
 

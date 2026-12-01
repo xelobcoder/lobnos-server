@@ -2,6 +2,7 @@ import {salaryTermsSchema} from './SalaryTemplateRepository';
 import KnexConnection from '../../database/KnexConnections';
 import { Knex } from 'knex';
 import { z } from 'zod';
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 
 export interface ICompensation {
      id?: number;
@@ -22,6 +23,7 @@ export interface ICompensation {
      bank_name?: string;
      bank_branch?: string;
      mobile_money_number?: string;
+     mobile_money_network?: 'MTN' | 'Vodafone' | 'AirtelTigo';
      effective_from: string;
      effective_to?: string;
      is_active: boolean;
@@ -46,6 +48,7 @@ const compensationSchema = z.object({
      bank_name: z.preprocess((val) => val === null ? undefined : val, z.string().optional()),
      bank_branch: z.preprocess((val) => val === null ? undefined : val, z.string().optional()),
      mobile_money_number: z.preprocess((val) => val === null ? undefined : val, z.string().optional()),
+     mobile_money_network: z.preprocess((val) => val === null ? undefined : val, z.enum(['MTN', 'Vodafone', 'AirtelTigo']).optional()),
      effective_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Effective from date must be in YYYY-MM-DD format'),
      effective_to: z.preprocess((val) => val === null ? undefined : val, z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Effective to date must be in YYYY-MM-DD format').optional()),
      is_active: z.boolean(),
@@ -94,6 +97,12 @@ const compensationSchema = z.object({
      message: 'Mobile money number is required for mobile money payment method',
      path: ['mobile_money_number']
 }).refine((data) => {
+     if (data.payment_method === 'mobile_money') return !!data.mobile_money_network;
+     return true;
+}, {
+     message: 'Mobile money network is required for mobile money payment method',
+     path: ['mobile_money_network']
+}).refine((data) => {
      if (data.effective_to && data.effective_from) {
           const from = new Date(data.effective_from);
           const to = new Date(data.effective_to);
@@ -104,6 +113,34 @@ const compensationSchema = z.object({
      message: 'Effective to date must be after effective from date',
      path: ['effective_to']
 });
+
+function normalizeBankValue(value: string): string {
+     return value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function normalizeMobileMoneyNumber(value: string): string {
+     const parsed = parsePhoneNumberFromString(value, 'GH');
+     return parsed?.isValid() ? parsed.number : value.replace(/\D/g, '');
+}
+
+function dateOnly(value: unknown): string {
+     return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+}
+
+function compensationDatesOverlap(first: ICompensation, second: ICompensation): boolean {
+     const firstStart = dateOnly(first.effective_from);
+     const secondStart = dateOnly(second.effective_from);
+     const firstEnd = first.effective_to ? dateOnly(first.effective_to) : '9999-12-31';
+     const secondEnd = second.effective_to ? dateOnly(second.effective_to) : '9999-12-31';
+     return firstStart <= secondEnd && secondStart <= firstEnd;
+}
+
+function throwDuplicatePayoutDestination(paymentMethod: 'bank_transfer' | 'mobile_money'): never {
+     const message = paymentMethod === 'mobile_money'
+          ? 'This mobile money number is already assigned to another employee on this network.'
+          : 'This bank account is already assigned to another employee at this bank.';
+     throw Object.assign(new Error(message), { code: 'DUPLICATE_PAYOUT_DESTINATION', statusCode: 409 });
+}
 
 export class CompensationRepository {
      constructor(private tenantId: number,private suppliedDb?:Knex) { }
@@ -156,6 +193,38 @@ export class CompensationRepository {
           }
      }
 
+     private async ensurePayoutDestinationAvailable(db: Knex | Knex.Transaction, compensation: ICompensation, excludeId?: number): Promise<void> {
+          if (!compensation.is_active || !['bank_transfer', 'mobile_money'].includes(compensation.payment_method)) return;
+
+          const query = db('payroll_employee_compensation')
+               .where({ is_active: true })
+               .whereNot('employeeid', compensation.employeeid)
+               .select(
+                    'id', 'employeeid', 'payment_method', 'bank_name', 'bank_account_number',
+                    'mobile_money_number', 'mobile_money_network', 'effective_from', 'effective_to',
+               )
+               .forUpdate();
+          if (excludeId !== undefined) query.whereNot('id', excludeId);
+
+          const existingRecords = await query;
+          for (const existing of existingRecords as ICompensation[]) {
+               if (!compensationDatesOverlap(compensation, existing)) continue;
+               if (compensation.payment_method === 'bank_transfer'
+                    && existing.payment_method === 'bank_transfer'
+                    && normalizeBankValue(existing.bank_name || '') === normalizeBankValue(compensation.bank_name || '')
+                    && normalizeBankValue(existing.bank_account_number || '') === normalizeBankValue(compensation.bank_account_number || '')) {
+                    throwDuplicatePayoutDestination('bank_transfer');
+               }
+
+               if (compensation.payment_method === 'mobile_money'
+                    && existing.payment_method === 'mobile_money'
+                    && (!existing.mobile_money_network || existing.mobile_money_network === compensation.mobile_money_network)
+                    && normalizeMobileMoneyNumber(existing.mobile_money_number || '') === normalizeMobileMoneyNumber(compensation.mobile_money_number || '')) {
+                    throwDuplicatePayoutDestination('mobile_money');
+               }
+          }
+     }
+
      async create(compensation: ICompensation): Promise<number> {
           const connection = await this.connection;
           return connection.transaction(async (trx) => {
@@ -169,8 +238,10 @@ export class CompensationRepository {
                     defaults=Object.fromEntries(Object.entries(salaryTermsSchema.parse(typeof template.terms==='string'?JSON.parse(template.terms):template.terms)).filter(([,value])=>value!=null));
                     source={salary_template_id:template.id,salary_template_version:template.version,salary_template_snapshot:JSON.stringify({id:template.id,name:template.name,version:template.version,terms:defaults})};
                }
-               const data=compensationSchema.parse({...defaults,...compensation});
+               const overrides=Object.fromEntries(Object.entries(compensation).filter(([,value])=>value!==undefined&&value!==''));
+               const data=compensationSchema.parse({...defaults,...overrides}) as ICompensation;
                await this.validateSalaryWithinGrade(data,trx,!!compensation.salary_template_id);
+               await this.ensurePayoutDestinationAvailable(trx, data);
                if(data.is_active)await this.deactivateOtherActiveCompensations(trx,data.employeeid);
                const [id]=await trx('payroll_employee_compensation').insert({...data,...source});return id;
           });
@@ -222,23 +293,16 @@ export class CompensationRepository {
                throw new Error('Valid compensation ID is required for update');
           }
 
-          // Get existing record to validate complete data
-          const existing = await this.getById(id);
-          if (!existing) {
-               throw new Error('Compensation record not found');
-          }
-
-          // Merge with existing data for complete validation
-          const completeCompensation = { ...existing, ...compensation };
-
-          // Validate complete data using Zod schema
-          compensationSchema.parse(completeCompensation);
-          await this.validateSalaryWithinGrade(completeCompensation);
-
           const connection = await this.connection;
 
           return connection.transaction(async (trx) => {
+               const existing = await trx('payroll_employee_compensation').where({ id }).forUpdate().first();
+               if (!existing) throw new Error('Compensation record not found');
+
+               const completeCompensation = compensationSchema.parse({ ...existing, ...compensation }) as ICompensation;
+               await this.validateSalaryWithinGrade(completeCompensation, trx);
                if (completeCompensation.is_active) {
+                    await this.ensurePayoutDestinationAvailable(trx, completeCompensation, id);
                     await this.deactivateOtherActiveCompensations(trx, completeCompensation.employeeid, id);
                }
 

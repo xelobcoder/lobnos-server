@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { AccountingError } from '../../accountingModule/errors/AccountingErrors';
-import { FinancialDayCloseStatus } from '../../accountingModule/interfaces/IFinancialDayCloseService';
+import { FinancialCloseType, FinancialDayCloseStatus } from '../../accountingModule/interfaces/IFinancialDayCloseService';
 import { FinancialDayCloseService } from '../../accountingModule/services/FinancialDayCloseService';
 import { FinancialPinError } from '../../accountingModule/services/FinancialPinVerificationService';
 import { getAuthUser } from '../../middleware/authority';
@@ -15,6 +15,7 @@ export class FinancialDayCloseController {
                     from: request.query.from as string | undefined,
                     to: request.query.to as string | undefined,
                     status: request.query.status as FinancialDayCloseStatus | undefined,
+                    closeType: request.query.closeType as FinancialCloseType | undefined,
                     page: Number(request.query.page) || 1,
                     count: Number(request.query.count) || 25,
                });
@@ -34,6 +35,20 @@ export class FinancialDayCloseController {
           try {
                const actor = getAuthUser(request)!;
                const result = await new FinancialDayCloseService(actor.tenantId).submit(actor, Number(request.body?.branchId ?? actor.branch), String(request.params.financialDate), FinancialDayCloseController.input(request));
+               return response.json({ status: 'success', statusCode: 200, result });
+          } catch (error: any) { return FinancialDayCloseController.handle(error, response); }
+     }
+
+     static async submitPeriod(request: Request, response: Response) {
+          try {
+               const actor = getAuthUser(request)!;
+               const result = await new FinancialDayCloseService(actor.tenantId).submitPeriod(
+                    actor,
+                    Number(request.body?.branchId ?? actor.branch),
+                    String(request.body?.startDate || ''),
+                    String(request.body?.endDate || ''),
+                    FinancialDayCloseController.input(request),
+               );
                return response.json({ status: 'success', statusCode: 200, result });
           } catch (error: any) { return FinancialDayCloseController.handle(error, response); }
      }

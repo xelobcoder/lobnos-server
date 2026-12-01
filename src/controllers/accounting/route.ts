@@ -63,6 +63,7 @@ accountingRouter.put('/api/v1/accounting/periods/:periodCode/status', requireAut
 accountingRouter.get('/api/v1/accounting/daily-closes', FinancialDayCloseController.list);
 accountingRouter.get('/api/v1/accounting/daily-closes/:id', FinancialDayCloseController.detail);
 accountingRouter.post('/api/v1/accounting/daily-closes/:financialDate/accountant-submit', FinancialDayCloseController.submit);
+accountingRouter.post('/api/v1/accounting/period-closes/accountant-submit', FinancialDayCloseController.submitPeriod);
 accountingRouter.post('/api/v1/accounting/daily-closes/:id/manager-decision', FinancialDayCloseController.managerDecision);
 accountingRouter.post('/api/v1/accounting/daily-closes/:id/finalize', requireOwnerRole, FinancialDayCloseController.finalize);
 

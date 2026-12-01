@@ -22,7 +22,7 @@ beforeEach(async () => {
         CREATE TABLE acc_accounts(id INTEGER PRIMARY KEY,account_code TEXT,name TEXT,type TEXT,is_active INTEGER);
         CREATE TABLE acc_journal_entries(id INTEGER PRIMARY KEY,source_module TEXT,source_table TEXT,source_pk INTEGER,source_ref TEXT,transaction_type TEXT,status TEXT,reversal_of_entry_id INTEGER);
         CREATE TABLE acc_posting_outbox(id INTEGER PRIMARY KEY,source_module TEXT,source_table TEXT,source_pk INTEGER,transaction_type TEXT);
-        CREATE TABLE financial_day_closures(id INTEGER PRIMARY KEY,branchid INTEGER,financial_date TEXT,timezone TEXT,status TEXT,workflow_version INTEGER,created_by INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(branchid,financial_date));
+        CREATE TABLE financial_day_closures(id INTEGER PRIMARY KEY,branchid INTEGER,financial_date TEXT,close_type TEXT DEFAULT 'daily',period_start_date TEXT,period_end_date TEXT,timezone TEXT,status TEXT,workflow_version INTEGER,created_by INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(branchid,close_type,period_start_date,period_end_date));
         CREATE TABLE financial_historical_locks(id INTEGER PRIMARY KEY,branchid INTEGER,start_date TEXT,end_date TEXT);
         CREATE TABLE acc_subledger_entries(id INTEGER PRIMARY KEY,ledger TEXT,party_type TEXT,party_id INTEGER,party_name TEXT,document_type TEXT,document_ref TEXT,document_date TEXT,due_date TEXT,amount NUMERIC,gross_amount NUMERIC,tax_amount NUMERIC,source_module TEXT,source_table TEXT,source_ref TEXT,branchid INTEGER,created_at TEXT,UNIQUE(ledger,source_table,source_ref));
     `);

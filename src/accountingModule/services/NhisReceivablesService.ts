@@ -134,10 +134,10 @@ export class NhisReceivablesService {
           if (date > new Date().toISOString().slice(0, 10)) throw new AccountingError('NHIS posting dates cannot be in the future', 'INVALID_NHIS_DATE', 400);
           await new AccountingPeriodService(this.tenantId).assertPostingAllowed(date, trx);
           await trx('financial_day_closures').insert({
-               branchid: actor.branch, financial_date: date, timezone: 'UTC', status: 'draft',
+               branchid: actor.branch, financial_date: date, close_type: 'daily', period_start_date: date, period_end_date: date, timezone: 'UTC', status: 'draft',
                workflow_version: 0, created_by: actor.employeeid, created_at: new Date(), updated_at: new Date(),
-          }).onConflict(['branchid', 'financial_date']).ignore();
-          await trx('financial_day_closures').where({ branchid: actor.branch, financial_date: date }).forUpdate().first();
+          }).onConflict(['branchid', 'close_type', 'period_start_date', 'period_end_date']).ignore();
+          await trx('financial_day_closures').where({ branchid: actor.branch, close_type: 'daily', period_start_date: date, period_end_date: date }).forUpdate().first();
           await new FinancialFinalizationGuard(this.tenantId, trx).assertDateOpen(Number(actor.branch), date);
      }
 

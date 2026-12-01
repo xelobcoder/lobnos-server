@@ -4,6 +4,8 @@ import { customError } from '../../hooks/helper';
 import logger from '../../hooks/logger';
 import Expenses from '../../models/Expenses/ExpenseService';
 import { ensurePayrollReversalTables } from './payrollReversalTablesInit';
+import { FinancialFinalizationGuard } from '../../accountingModule/services/FinancialFinalizationGuard';
+import { AccountingError } from '../../accountingModule/errors/AccountingErrors';
 
 export class PayrollReversalService {
      constructor(private tenantId: number) { }
@@ -85,6 +87,7 @@ export class PayrollReversalService {
                return await connection.transaction(async (trx) => {
                     const period = await trx('payroll_periods')
                          .where({ id: payroll_period_id })
+                         .forUpdate()
                          .first();
 
                     if (!period) {
@@ -94,6 +97,8 @@ export class PayrollReversalService {
                     if (period.status !== 'paid') {
                          throw new Error(`Cannot reverse payroll period with status ${period.status}`);
                     }
+                    const finalizationGuard = new FinancialFinalizationGuard(this.tenantId, trx);
+                    await finalizationGuard.assertRecordMutable('payroll_periods', payroll_period_id);
 
                     let expense_id: number | null = period.expense_id || null;
                     let invoice_id: number | null = period.expense_invoice_id || null;
@@ -127,6 +132,11 @@ export class PayrollReversalService {
                               .first();
                          payment_id = payment?.id || null;
                     }
+
+                    if (expense_id) await finalizationGuard.assertRecordMutable('expensesrecord', expense_id);
+                    if (payment_id) await finalizationGuard.assertRecordMutable('expense_payments', payment_id);
+                    const payrollTransactions = await trx('payroll_transactions').where({ payroll_period_id }).select('id');
+                    for (const transaction of payrollTransactions) await finalizationGuard.assertRecordMutable('payroll_transactions', Number(transaction.id));
 
                     let expense_payment_reversal_id: number | null = null;
                     if (payment_id) {
@@ -259,12 +269,21 @@ export class PayrollReversalService {
                     };
                });
           } catch (err: any) {
+               const isFinalizedRecordError = (err?.code === 'ER_SIGNAL_EXCEPTION' && err?.sqlMessage === 'FINANCIAL_RECORD_FINALIZED')
+                    || (typeof err?.message === 'string' && err.message.includes('FINANCIAL_RECORD_FINALIZED'));
+               const reportedError = isFinalizedRecordError
+                    ? new AccountingError(
+                         'This payroll period cannot be reversed because one or more linked financial records are in a finalized close. Finalized financial records are immutable.',
+                         'FINANCIAL_RECORD_FINALIZED',
+                         409
+                    )
+                    : err;
                try {
                     await connection('payroll_period_errors').insert({
                          payroll_period_id,
                          error_type: 'PAYROLL_REVERSAL_FAILED',
-                         error_message: err?.message || 'Payroll reversal failed',
-                         stack: err?.stack || null,
+                         error_message: reportedError?.message || 'Payroll reversal failed',
+                         stack: reportedError?.stack || null,
                          created_by: reversed_by || null,
                          branchid: branchid || null,
                          reversal_id: null,
@@ -276,8 +295,8 @@ export class PayrollReversalService {
                     logger.error('Failed to persist payroll reversal failure:', logErr);
                }
 
-               logger.error('Error reversing payroll period:', err);
-               throw err;
+               logger.error('Error reversing payroll period:', reportedError);
+               throw reportedError;
           }
      }
 }

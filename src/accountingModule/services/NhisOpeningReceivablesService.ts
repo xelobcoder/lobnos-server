@@ -45,9 +45,11 @@ export class NhisOpeningReceivablesService {
     }
     private async lockDate(trx: Knex, user: AuthUser, date: string) {
         await new AccountingPeriodService(this.tenantId).assertPostingAllowed(date, trx);
-        await trx('financial_day_closures').insert({ branchid: user.branch, financial_date: date, timezone: 'UTC', status: 'draft',
-            workflow_version: 0, created_by: user.employeeid, created_at: new Date(), updated_at: new Date() }).onConflict(['branchid', 'financial_date']).ignore();
-        await trx('financial_day_closures').where({ branchid: user.branch, financial_date: date }).forUpdate().first();
+        await trx('financial_day_closures').insert({ branchid: user.branch, financial_date: date, close_type: 'daily',
+            period_start_date: date, period_end_date: date, timezone: 'UTC', status: 'draft',
+            workflow_version: 0, created_by: user.employeeid, created_at: new Date(), updated_at: new Date() })
+            .onConflict(['branchid', 'close_type', 'period_start_date', 'period_end_date']).ignore();
+        await trx('financial_day_closures').where({ branchid: user.branch, close_type: 'daily', period_start_date: date, period_end_date: date }).forUpdate().first();
         await new FinancialFinalizationGuard(this.tenantId, trx).assertDateOpen(Number(user.branch), date);
     }
     private async cohort(db: Knex, user: AuthUser, input: Dates, lock: boolean) {

@@ -159,6 +159,9 @@ async function ensureFinancialFinalizationTables(tenantId: number): Promise<void
                table.increments('id').primary().unsigned();
                table.integer('branchid').unsigned().notNullable();
                table.date('financial_date').notNullable();
+               table.enum('close_type', ['daily', 'period']).notNullable().defaultTo('daily');
+               table.date('period_start_date').notNullable();
+               table.date('period_end_date').notNullable();
                table.string('timezone', 64).notNullable();
                table.enum('status', ['draft', 'accountant_submitted', 'returned_to_accountant', 'manager_approved', 'finalized']).notNullable().defaultTo('draft');
                table.integer('workflow_version').unsigned().notNullable().defaultTo(0);
@@ -176,10 +179,41 @@ async function ensureFinancialFinalizationTables(tenantId: number): Promise<void
                table.integer('updated_by').unsigned().nullable();
                table.datetime('created_at', { precision: 6 }).notNullable().defaultTo(knex.fn.now(6));
                table.datetime('updated_at', { precision: 6 }).notNullable().defaultTo(knex.fn.now(6));
-               table.unique(['branchid', 'financial_date'], 'uq_financial_day');
+               table.unique(['branchid', 'close_type', 'period_start_date', 'period_end_date'], 'uq_financial_close_scope');
                table.index(['status', 'financial_date'], 'idx_financial_day_status');
                table.index(['financial_date', 'branchid'], 'idx_financial_day_date');
           });
+     } else {
+          if (!(await knex.schema.hasColumn('financial_day_closures', 'close_type'))) {
+               await knex.schema.alterTable('financial_day_closures', table => {
+                    table.enum('close_type', ['daily', 'period']).notNullable().defaultTo('daily');
+               });
+          }
+          if (!(await knex.schema.hasColumn('financial_day_closures', 'period_start_date'))) {
+               await knex.schema.alterTable('financial_day_closures', table => table.date('period_start_date').nullable());
+          }
+          if (!(await knex.schema.hasColumn('financial_day_closures', 'period_end_date'))) {
+               await knex.schema.alterTable('financial_day_closures', table => table.date('period_end_date').nullable());
+          }
+          await knex('financial_day_closures').whereNull('period_start_date').update({ period_start_date: knex.ref('financial_date') });
+          await knex('financial_day_closures').whereNull('period_end_date').update({ period_end_date: knex.ref('financial_date') });
+          await knex.schema.alterTable('financial_day_closures', table => {
+               table.date('period_start_date').notNullable().alter();
+               table.date('period_end_date').notNullable().alter();
+          });
+
+          const indexResult = await knex.raw('SHOW INDEX FROM ??', ['financial_day_closures']);
+          const indexRows = Array.isArray(indexResult?.[0]) ? indexResult[0] : indexResult;
+          const indexNames = new Set((indexRows || []).map((row: any) => String(row.Key_name)));
+          if (indexNames.has('uq_financial_day')) {
+               await knex.raw('ALTER TABLE ?? DROP INDEX ??', ['financial_day_closures', 'uq_financial_day']);
+               indexNames.delete('uq_financial_day');
+          }
+          if (!indexNames.has('uq_financial_close_scope')) {
+               await knex.schema.alterTable('financial_day_closures', table => {
+                    table.unique(['branchid', 'close_type', 'period_start_date', 'period_end_date'], 'uq_financial_close_scope');
+               });
+          }
      }
 
      if (!(await knex.schema.hasTable('financial_day_close_actions'))) {
@@ -240,11 +274,24 @@ async function ensureFinancialFinalizationTables(tenantId: number): Promise<void
                table.string('source_identity_hash', 64).notNullable();
                table.string('content_hash', 64).notNullable();
                table.datetime('locked_at', { precision: 6 }).notNullable();
-               table.unique(['source_module', 'source_table', 'source_identity_hash'], 'uq_financial_source');
+               table.unique(['closure_id', 'source_module', 'source_table', 'source_identity_hash'], 'uq_financial_source_close');
                table.index(['source_table', 'source_ref'], 'idx_fin_record_locks_source_ref');
                table.index('closure_id', 'idx_record_locks_closure');
                table.index(['branchid', 'financial_date'], 'idx_record_locks_day');
           });
+     } else {
+          const indexResult = await knex.raw('SHOW INDEX FROM ??', ['financial_record_locks']);
+          const indexRows = Array.isArray(indexResult?.[0]) ? indexResult[0] : indexResult;
+          const indexNames = new Set((indexRows || []).map((row: any) => String(row.Key_name)));
+          if (indexNames.has('uq_financial_source')) {
+               await knex.raw('ALTER TABLE ?? DROP INDEX ??', ['financial_record_locks', 'uq_financial_source']);
+               indexNames.delete('uq_financial_source');
+          }
+          if (!indexNames.has('uq_financial_source_close')) {
+               await knex.schema.alterTable('financial_record_locks', table => {
+                    table.unique(['closure_id', 'source_module', 'source_table', 'source_identity_hash'], 'uq_financial_source_close');
+               });
+          }
      }
      await ensureFinancialRecordLockSourceRefIndex(knex);
 
@@ -343,6 +390,8 @@ export async function ensureFinancialFinalizationTriggers(tenantId: number): Pro
           { table: 'billinghx', key: 'KeyID', branch: '(SELECT branchid FROM billing WHERE billingid = NEW.Billingid LIMIT 1)', date: 'DATE(NEW.Date)' },
           { table: 'expensesrecord', key: 'id', branch: 'NEW.branchid', date: 'DATE(NEW.date)' },
           { table: 'expense_payments', key: 'id', branch: 'NEW.branchid', date: 'DATE(NEW.payment_date)' },
+          { table: 'payroll_periods', key: 'id', branch: 'NULL', date: 'DATE(NEW.payment_date)' },
+          { table: 'payroll_transactions', key: 'id', branch: 'NULL', date: 'DATE(NEW.payment_date)' },
           { table: 'finance_ledger', key: 'id', branch: 'NEW.branchid', date: 'DATE(NEW.occurred_at)' },
           { table: 'receipts', key: 'id', branch: '(SELECT branchid FROM billing WHERE billingid = NEW.billingid LIMIT 1)', date: 'DATE(NEW.generated_at)' },
           { table: 'dbobillingrefundtable', key: 'refundid', branch: '(SELECT branchid FROM dboservices WHERE serviceid = NEW.serviceid LIMIT 1)', date: 'DATE(NEW.approvalDate)' },
@@ -352,13 +401,18 @@ export async function ensureFinancialFinalizationTriggers(tenantId: number): Pro
           { table: 'acc_manual_journal_lines', key: 'id', branch: 'NEW.branchid', date: '(SELECT journal_date FROM acc_manual_journals WHERE id = NEW.manual_journal_id LIMIT 1)' },
           { table: 'acc_cash_flow_classifications', key: 'journal_entry_id', branch: '(SELECT branchid FROM acc_journal_lines WHERE journal_entry_id = NEW.journal_entry_id AND branchid IS NOT NULL LIMIT 1)', date: '(SELECT DATE(occurred_at) FROM acc_journal_entries WHERE id = NEW.journal_entry_id)' },
           { table: 'acc_subledger_entries', key: 'id', branch: 'NEW.branchid', date: 'NEW.document_date' },
-          { table: 'financial_day_closures', key: 'id', branch: 'NEW.branchid', date: 'NEW.financial_date' },
      ];
 
      for (const definition of protectedTables) {
           if (!(await knex.schema.hasTable(definition.table))) continue;
           const prefix = `trg_fin_lock_${definition.table}`;
           const historical = (image: 'OLD' | 'NEW') => {
+               if (definition.table === 'payroll_periods') {
+                    return `EXISTS (SELECT 1 FROM financial_historical_locks AS historical JOIN expense_payments AS payment ON payment.id = ${image}.expense_payment_id WHERE historical.branchid = payment.branchid AND DATE(payment.payment_date) BETWEEN historical.start_date AND historical.end_date FOR UPDATE)`;
+               }
+               if (definition.table === 'payroll_transactions') {
+                    return `EXISTS (SELECT 1 FROM financial_historical_locks AS historical JOIN payroll_periods AS period ON period.id = ${image}.payroll_period_id JOIN expense_payments AS payment ON payment.id = period.expense_payment_id WHERE historical.branchid = payment.branchid AND DATE(${image}.payment_date) BETWEEN historical.start_date AND historical.end_date FOR UPDATE)`;
+               }
                const branch = definition.branch.replace(/\bNEW\b/g, image), date = definition.date.replace(/\bNEW\b/g, image);
                const branchMatch = definition.table === 'acc_journal_entries'
                     ? `branchid IN (SELECT branchid FROM acc_journal_lines WHERE journal_entry_id = ${image}.id)`
@@ -370,12 +424,25 @@ export async function ensureFinancialFinalizationTriggers(tenantId: number): Pro
                // Locking reads see committed migrations even in an older repeatable-read transaction.
                return `EXISTS (SELECT 1 FROM financial_historical_locks WHERE ${branchMatch} AND ${date} BETWEEN start_date AND end_date FOR UPDATE)`;
           };
+          const finalizedPeriod = (image: 'OLD' | 'NEW') => {
+               if (definition.table === 'payroll_periods') {
+                    return `EXISTS (SELECT 1 FROM financial_day_closures AS closure JOIN expense_payments AS payment ON payment.id = ${image}.expense_payment_id WHERE closure.branchid = payment.branchid AND closure.status = 'finalized' AND closure.close_type = 'period' AND DATE(payment.payment_date) BETWEEN closure.period_start_date AND closure.period_end_date) OR EXISTS (SELECT 1 FROM financial_day_closures AS closure JOIN expense_payments AS payment ON payment.id = ${image}.expense_payment_id WHERE closure.branchid = payment.branchid AND closure.status = 'finalized' AND closure.close_type = 'daily' AND closure.financial_date = DATE(payment.payment_date))`;
+               }
+               if (definition.table === 'payroll_transactions') {
+                    const paymentJoin = `JOIN payroll_periods AS period ON period.id = ${image}.payroll_period_id JOIN expense_payments AS payment ON payment.id = period.expense_payment_id`;
+                    return `EXISTS (SELECT 1 FROM financial_day_closures AS closure ${paymentJoin} WHERE closure.branchid = payment.branchid AND closure.status = 'finalized' AND closure.close_type = 'period' AND DATE(${image}.payment_date) BETWEEN closure.period_start_date AND closure.period_end_date) OR EXISTS (SELECT 1 FROM financial_day_closures AS closure ${paymentJoin} WHERE closure.branchid = payment.branchid AND closure.status = 'finalized' AND closure.close_type = 'daily' AND closure.financial_date = DATE(${image}.payment_date))`;
+               }
+               return `EXISTS (SELECT 1 FROM financial_day_closures WHERE branchid = ${definition.branch.replace(/\bNEW\b/g, image)} AND close_type = 'period' AND ${definition.date.replace(/\bNEW\b/g, image)} BETWEEN period_start_date AND period_end_date AND status = 'finalized')`;
+          };
           await knex.raw(`DROP TRIGGER IF EXISTS ${prefix}_update`);
           await knex.raw(`DROP TRIGGER IF EXISTS ${prefix}_delete`);
           await knex.raw(`DROP TRIGGER IF EXISTS ${prefix}_insert`);
-          await knex.raw(`CREATE TRIGGER ${prefix}_update BEFORE UPDATE ON ${definition.table} FOR EACH ROW BEGIN IF EXISTS (SELECT 1 FROM financial_record_locks WHERE source_table = '${definition.table}' AND source_ref = CAST(OLD.${definition.key} AS CHAR)) OR EXISTS (SELECT 1 FROM financial_day_closures WHERE branchid = ${definition.branch} AND financial_date = ${definition.date} AND status = 'finalized') OR ${historical('OLD')} OR ${historical('NEW')} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_RECORD_FINALIZED'; END IF; END`);
-          await knex.raw(`CREATE TRIGGER ${prefix}_delete BEFORE DELETE ON ${definition.table} FOR EACH ROW BEGIN IF EXISTS (SELECT 1 FROM financial_record_locks WHERE source_table = '${definition.table}' AND source_ref = CAST(OLD.${definition.key} AS CHAR)) OR ${historical('OLD')} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_RECORD_FINALIZED'; END IF; END`);
-          await knex.raw(`CREATE TRIGGER ${prefix}_insert BEFORE INSERT ON ${definition.table} FOR EACH ROW BEGIN IF EXISTS (SELECT 1 FROM financial_day_closures WHERE branchid = ${definition.branch} AND financial_date = ${definition.date} AND status = 'finalized') OR ${historical('NEW')} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_DAY_FINALIZED'; END IF; END`);
+          const periodUpdateGuard = `${finalizedPeriod('OLD')} OR ${finalizedPeriod('NEW')}`;
+          const periodDeleteGuard = finalizedPeriod('OLD');
+          const periodInsertGuard = finalizedPeriod('NEW');
+          await knex.raw(`CREATE TRIGGER ${prefix}_update BEFORE UPDATE ON ${definition.table} FOR EACH ROW BEGIN IF EXISTS (SELECT 1 FROM financial_record_locks WHERE source_table = '${definition.table}' AND source_ref = CAST(OLD.${definition.key} AS CHAR)) OR EXISTS (SELECT 1 FROM financial_day_closures WHERE branchid = ${definition.branch} AND financial_date = ${definition.date} AND status = 'finalized') OR ${historical('OLD')} OR ${historical('NEW')} OR ${periodUpdateGuard} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_RECORD_FINALIZED'; END IF; END`);
+          await knex.raw(`CREATE TRIGGER ${prefix}_delete BEFORE DELETE ON ${definition.table} FOR EACH ROW BEGIN IF EXISTS (SELECT 1 FROM financial_record_locks WHERE source_table = '${definition.table}' AND source_ref = CAST(OLD.${definition.key} AS CHAR)) OR ${historical('OLD')} OR ${periodDeleteGuard} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_RECORD_FINALIZED'; END IF; END`);
+          await knex.raw(`CREATE TRIGGER ${prefix}_insert BEFORE INSERT ON ${definition.table} FOR EACH ROW BEGIN IF EXISTS (SELECT 1 FROM financial_day_closures WHERE branchid = ${definition.branch} AND financial_date = ${definition.date} AND status = 'finalized') OR ${historical('NEW')} OR ${periodInsertGuard} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_DAY_FINALIZED'; END IF; END`);
      }
 
      const appendOnlyTables = [

@@ -1,6 +1,16 @@
+import { Knex } from 'knex';
 import {ensureSalaryTemplateSchema} from './SalaryTemplateRepository';
 import {ensureGhanaPayrollSchema} from './GhanaPayrollSchema';
 import KnexConnection from '../../database/KnexConnections';
+
+export async function ensurePayrollMobileMoneyNetwork(connection: Knex): Promise<void> {
+     if (await connection.schema.hasTable('payroll_employee_compensation')
+          && !(await connection.schema.hasColumn('payroll_employee_compensation', 'mobile_money_network'))) {
+          await connection.schema.alterTable('payroll_employee_compensation', table => {
+               table.string('mobile_money_network', 30).nullable();
+          });
+     }
+}
 
 export async function bootstrapPayrollTables(tenantId = 1): Promise<void> {
      const connection = await KnexConnection(tenantId);
@@ -528,6 +538,7 @@ export async function bootstrapPayrollTables(tenantId = 1): Promise<void> {
                if(column==='payment_account_id')table.integer(column).unsigned().nullable();else table.string(column,20).nullable();
           });
      }
+     await ensurePayrollMobileMoneyNetwork(connection);
      await ensureGhanaPayrollSchema(connection);
      await ensureSalaryTemplateSchema(connection);
 }

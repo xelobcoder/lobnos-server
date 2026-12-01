@@ -67,6 +67,7 @@ import { clinicianPortalRouter } from "./controllers/clinician-portal/route";
 import { facilityModuleAccess } from "./middleware/facilityModuleAccess";
 import masterAuthRouter from "./controllers/platform/masterAuth";
 import platformFacilitiesRouter from "./controllers/platform/facilities";
+import platformMonitoringRouter from "./controllers/platform/monitoring";
 import masterCatalogClientRouter from "./controllers/platform/masterCatalogClient";
 import {
      createPaymentWebhookRouter,
@@ -109,6 +110,7 @@ import { logApplicationStarted } from "./bootstrap/startupLogger";
 import marketplaceRouter from "./marketplace/marketplaceRouter";
 import { bootstrapMarketplace } from "./marketplace/MarketplaceBootstrapper";
 import { pharmacyModuleBoundary } from "./middleware/pharmacyModuleBoundary";
+import { serverMonitoringService } from "./models/system-admin/ServerMonitoringService";
 
 const app = express();
 configureTransport(app);
@@ -157,6 +159,7 @@ app.get("/api/v1/health", (_req: Request, res: Response) => {
 // The router enforces active control-tenant standing and live super-admin/session validation.
 app.use(masterAuthRouter);
 app.use(createPlatformPaymentsRouter());
+app.use(platformMonitoringRouter);
 app.use(masterCatalogClientRouter);
 app.use(platformFacilitiesRouter);
 app.use(publicFacilitiesRouter);
@@ -314,6 +317,10 @@ async function startApplication() {
 
      applicationServer(app).listen(Number(port), host, () => {
           logApplicationStarted(port);
+          void serverMonitoringService.recordProcessStart().catch(error => {
+               const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code) ? error.code : 'MONITORING_START_FAILED';
+               process.stderr.write(`[server-monitor] monitoring could not start (${code})\n`);
+          });
           startApplicationBackgroundWorkers(accountingTenants, { accountingReady: accountingTenants.length > 0 });
           startPatientPortalWorkers(readyTenants);
           startAppointmentReminderWorker(readyTenants);

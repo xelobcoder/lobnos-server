@@ -59,6 +59,16 @@ const logger = winston.createLogger({
   ],
 });
 
+logger.on('data', (info: any) => {
+  if (info?.level !== 'error') return;
+  void import('../models/system-admin/ServerMonitoringService')
+    .then(({ serverMonitoringService }) => serverMonitoringService.recordLoggedError(info))
+    .catch((error) => {
+      const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code) ? error.code : 'DATABASE_ERROR';
+      process.stderr.write(`[server-monitor] error event could not be persisted (${code})\n`);
+    });
+});
+
 process.on('uncaughtException', (ex: Error) => {
   logger.error('Uncaught Exception', {
     error: ex.message,

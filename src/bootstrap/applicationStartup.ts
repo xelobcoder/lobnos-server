@@ -34,7 +34,7 @@ import { bootstrapInventoryDefaults } from "../models/inventory/InventoryBootstr
 import { bootstrapPrescriptionTables } from "../models/prescriptions/PrescriptionBootstrapper";
 import { bootstrapEntityOrderTables } from "../models/entityorders/EntityOrderBootstrapper";
 import { bootstrapEmailTables } from "../models/application/email/EmailBootstrapper";
-import { bootstrapPayrollTables } from "../models/payroll/PayrollBootstrapper";
+import { bootstrapPayrollTables, ensurePayrollMobileMoneyNetwork } from "../models/payroll/PayrollBootstrapper";
 import {
      bootstrapTestReportSettingsTable,
      ensureTestReportSettingsTable,
@@ -130,7 +130,9 @@ export async function bootstrapTenants(): Promise<{ readyTenants: number[]; acco
                );
                continue;
           }
-          const currentBootstrap = await hasCurrentTenantBootstrap(await KnexConnection(tenant.tenantId));
+          const tenantConnection = await KnexConnection(tenant.tenantId);
+          await ensurePayrollMobileMoneyNetwork(tenantConnection);
+          const currentBootstrap = await hasCurrentTenantBootstrap(tenantConnection);
           if (!forceMigration && currentBootstrap) {
                try {
                     await bootstrapInstrumentMaintenance(tenant.tenantId);

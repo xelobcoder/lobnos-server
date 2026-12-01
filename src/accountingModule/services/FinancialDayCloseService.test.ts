@@ -6,6 +6,21 @@ import { canTransitionFinancialDay, FinancialDayCloseService } from './Financial
 import type { AuthUser } from '../../middleware/authority';
 
 describe('financial day close transitions', () => {
+     it('validates period ranges and rejects periods that have not ended before opening a transaction', async () => {
+          const transaction = vi.fn();
+          const service = new FinancialDayCloseService(1, { transaction });
+          const actor: AuthUser = { employeeid: 8, role: 'admin', branch: 1, tenantId: 1, email: 'admin@example.test' };
+          const today = new Date().toISOString().slice(0, 10);
+
+          await expect(service.submitPeriod(actor, 1, '2026-02-30', '2026-03-01', { pin: '1234' }))
+               .rejects.toMatchObject({ code: 'INVALID_FINANCIAL_DATE' });
+          await expect(service.submitPeriod(actor, 1, today, today, { pin: '1234' }))
+               .rejects.toMatchObject({ code: 'FINANCIAL_PERIOD_NOT_ENDED' });
+          await expect(service.submitPeriod(actor, 1, '2026-03-02', '2026-03-01', { pin: '1234' }))
+               .rejects.toMatchObject({ code: 'INVALID_FINANCIAL_RANGE' });
+          expect(transaction).not.toHaveBeenCalled();
+     });
+
      it('allows the three authorization levels in order', () => {
           expect(canTransitionFinancialDay('draft', 'accountant_submitted')).toBe(true);
           expect(canTransitionFinancialDay('accountant_submitted', 'manager_approved')).toBe(true);

@@ -5,6 +5,20 @@ import { PayrollPeriodRepository } from '../../models/payroll/PayrollPeriodRepos
 import { PrimeSqlErrorHandler } from '../../hooks/utility';
 import { customError } from '../../hooks/helper';
 
+function compensationErrorResponse(error: unknown, res: Response) {
+     const codedError = error as Error & { code?: string };
+     if (codedError?.code === 'DUPLICATE_PAYOUT_DESTINATION') {
+          return res.status(409).json({
+               status: 'error',
+               statusCode: 409,
+               code: codedError.code,
+               message: codedError.message,
+          });
+     }
+     const message = error instanceof Error ? error.message : String(error);
+     return customError(message || 'Compensation could not be saved', 400, res);
+}
+
 /**
  * Create new compensation record
  */
@@ -24,11 +38,7 @@ export const createCompensationHandler = async (req: Request, res: Response) => 
                result: { id }
           });
      } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          if (message) {
-               return customError(message, 400, res);
-          }
-          PrimeSqlErrorHandler.handleError(error, res);
+          return compensationErrorResponse(error, res);
      }
 };
 
@@ -142,8 +152,7 @@ export const updateCompensationHandler = async (req: Request, res: Response) => 
                message: 'Compensation record updated successfully'
           });
      } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          return customError(message || 'Failed to update compensation record', 400, res);
+          return compensationErrorResponse(error, res);
      }
 };
 
