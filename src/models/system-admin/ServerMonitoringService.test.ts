@@ -79,4 +79,34 @@ describe('ServerMonitoringService', () => {
                event_end: '2026-12-01T00:00:20.000Z',
           });
      });
+
+     it('paginates events by type and returns global event counts', async () => {
+          const now = new Date('2026-12-01T00:01:00.000Z');
+          const service = new ServerMonitoringService(db, () => new Date(now), 'test-server:pagination');
+          await service.dashboard();
+          await db('system_server_monitoring_events').insert(
+               Array.from({ length: 25 }, (_, index) => ({
+                    instance_id: 'test-server:pagination',
+                    event_type: index % 2 === 0 ? 'error' : 'outage',
+                    severity: 'warning',
+                    summary: `Event ${index}`,
+                    created_at: new Date(Date.parse('2026-12-01T00:00:00.000Z') + index * 1000),
+               })),
+          );
+
+          const firstPage = await service.dashboard(1, 10, 'all');
+          const secondPage = await service.dashboard(2, 10, 'all');
+          const filteredErrors = await service.dashboard(1, 10, 'error');
+
+          expect(firstPage.events).toHaveLength(10);
+          expect(secondPage.events).toHaveLength(10);
+          expect(firstPage.pagination).toEqual({ page: 1, pageSize: 10, totalEvents: 25, totalPages: 3 });
+          expect(secondPage.pagination.page).toBe(2);
+          expect(firstPage.eventCounts).toEqual({ all: 25, error: 13, outage: 12 });
+          expect(filteredErrors.pagination).toEqual({ page: 1, pageSize: 10, totalEvents: 13, totalPages: 2 });
+          expect(filteredErrors.events.every(event => event.event_type === 'error')).toBe(true);
+          expect(new Set([...firstPage.events, ...secondPage.events].map(event => event.id)).size).toBe(20);
+
+          expect((await service.dashboard(99, 10, 'all')).pagination.page).toBe(3);
+     });
 });

@@ -42,6 +42,8 @@ function safeErrorCode(code: unknown): string | null {
      return typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code) ? code : null;
 }
 
+export type MonitoringEventFilter = 'all' | 'error' | 'outage';
+
 export class ServerMonitoringService {
      private schemaReady: Promise<void> | null = null;
      private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -189,26 +191,42 @@ export class ServerMonitoringService {
           });
      }
 
-     async dashboard(limit = 100): Promise<{
+     async dashboard(page = 1, pageSize = 20, eventType: MonitoringEventFilter = 'all'): Promise<{
           instances: Array<Record<string, unknown> & { status: 'online' | 'stale' }>;
           events: Array<Record<string, unknown>>;
+          eventCounts: { all: number; error: number; outage: number };
+          pagination: { page: number; pageSize: number; totalEvents: number; totalPages: number };
           errorCount24h: number;
           outageCount30d: number;
      }> {
           await this.ensureSchema();
           const now = this.now();
-          const eventsLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 100));
-          const [instances, events, errors, outages] = await Promise.all([
+          const eventsPageSize = Math.max(1, Math.min(100, Math.trunc(pageSize) || 20));
+          const requestedPage = Math.max(1, Math.trunc(page) || 1);
+          const [instances, eventCountRows, errors, outages] = await Promise.all([
                this.db(INSTANCES_TABLE).select(
                     'instance_id', 'host_name', 'service_name', 'process_id', 'started_at', 'last_heartbeat_at',
                ).orderBy('instance_id', 'asc'),
-               this.db(EVENTS_TABLE).select(
-                    'id', 'instance_id', 'event_type', 'severity', 'error_code', 'summary',
-                    'event_start', 'event_end', 'duration_seconds', 'created_at',
-               ).orderBy('created_at', 'desc').limit(eventsLimit),
+               this.db(EVENTS_TABLE).select('event_type').count({ total: '*' }).groupBy('event_type'),
                this.db(EVENTS_TABLE).where({ event_type: 'error' }).where('created_at', '>=', new Date(now.getTime() - 24 * 60 * 60 * 1000)).count({ total: '*' }).first(),
                this.db(EVENTS_TABLE).where({ event_type: 'outage' }).where('created_at', '>=', new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)).count({ total: '*' }).first(),
           ]);
+          const counts = { all: 0, error: 0, outage: 0 };
+          for (const row of eventCountRows as Array<{ event_type: string; total: number | string }>) {
+               const count = Number(row.total) || 0;
+               counts.all += count;
+               if (row.event_type === 'error' || row.event_type === 'outage') counts[row.event_type] = count;
+          }
+          const totalEvents = eventType === 'all' ? counts.all : counts[eventType];
+          const totalPages = Math.max(1, Math.ceil(totalEvents / eventsPageSize));
+          const currentPage = Math.min(requestedPage, totalPages);
+          const eventsQuery = this.db(EVENTS_TABLE).select(
+               'id', 'instance_id', 'event_type', 'severity', 'error_code', 'summary',
+               'event_start', 'event_end', 'duration_seconds', 'created_at',
+          );
+          if (eventType !== 'all') eventsQuery.where({ event_type: eventType });
+          const events = await eventsQuery.orderBy('created_at', 'desc').orderBy('id', 'desc')
+               .limit(eventsPageSize).offset((currentPage - 1) * eventsPageSize);
 
           return {
                instances: instances.map(instance => ({
@@ -216,6 +234,8 @@ export class ServerMonitoringService {
                     status: now.getTime() - timestampValue(instance.last_heartbeat_at).getTime() <= HEARTBEAT_STALE_AFTER_MS ? 'online' : 'stale',
                })),
                events,
+               eventCounts: counts,
+               pagination: { page: currentPage, pageSize: eventsPageSize, totalEvents, totalPages },
                errorCount24h: Number(errors?.total || 0),
                outageCount30d: Number(outages?.total || 0),
           };
