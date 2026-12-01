@@ -4,6 +4,8 @@ import { extractPidPatientId, normalizeObxSegments } from "./hl7SegmentHelpers";
 
 
 class MindRayDeviceProcessor extends DeviceProcessorBase<IInterfacingDevicePayload> {
+     protected readonly deviceName: 'MindRay' = 'MindRay';
+
      /**
       * Specimen barcode from PID.PATIENT_ID. The handler wraps the agent's parsed segment array as
       * { data: segments }; the agent emits no top-level PatientID, so none is read.

@@ -44,6 +44,8 @@ import { applyDemographicLimits, getAgeGroup } from "./demographic-limits";
 import { UltrasoundTemplateInput, UltrasoundTemplateRepository } from "../operations/imaging/UltrasoundTemplateRepository";
 import { beginResultSave, recordResultSaveRequest, resultSaveHasChanges, validateResultFields } from './ResultSaveGuard';
 import { ManualParameterRerunService } from '../operations/ManualParameterRerunService';
+import { AnalyzerResultTransmissionRepository } from '../operations/AnalyzerResultTransmissionRepository';
+import { AnalyzerDeviceName } from './creator-types';
 
 export default class Creator {
 	resultSaveChanged = false;
@@ -301,7 +303,7 @@ export default class Creator {
 		return { patientid: parseInt(patientid.toString()), billingid: parseInt(billingid) };
 	}
 
-	public async resultEntry(tenantId: number, requestBody: resultEntryType) {
+	public async resultEntry(tenantId: number, requestBody: resultEntryType, analyzerDevice?: AnalyzerDeviceName) {
 		const { csvid, ptid, testid, fields, employeeid, comments, ascensionid, isScan, hasDrugs, drugs } = requestBody;
 		this.resultSaveChanged = false;
 		this.resultSaveReplayed = false;
@@ -396,6 +398,9 @@ export default class Creator {
 			await connection.transaction(async (trx) => {
                     const save = await beginResultSave(trx, context, requestBody);
                     if (save.replayed) { this.resultSaveReplayed = true; return; }
+                    if (analyzerDevice) {
+                         await AnalyzerResultTransmissionRepository.record(trx, context, analyzerDevice, fields as any[]);
+                    }
                     if (await new ManualParameterRerunService(tenantId).stageAnalyzerResults(
                          trx, Number(ascensionid), Number(testid), fields as any[], Number(employeeid),
                     )) {
@@ -433,6 +438,11 @@ export default class Creator {
 				}
 
 				await insertUpdate(trx, tenantId, entryFields, testid);
+                    if (!analyzerDevice) {
+                         await AnalyzerResultTransmissionRepository.markManualOverrides(
+                              trx, context, entryFields as any[], Number(employeeid),
+                         );
+                    }
 
 				if (auditImaging) {
 					const nextValues: Record<string, string> = {};

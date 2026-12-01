@@ -76,6 +76,7 @@ describe('device result authorship', () => {
     expect(res.body).toEqual({ status: 'success', message: 'Data processed successfully' });
     expect(mocks.findAscension).toHaveBeenCalledWith(3, 1234);
     expect(mocks.resultEntry).toHaveBeenCalledTimes(1);
+    expect(mocks.resultEntry).toHaveBeenCalledWith(3, expect.any(Object), name);
     const [tenantId, finalData] = mocks.resultEntry.mock.calls[0];
     expect(tenantId).toBe(3);
     expect(finalData.employeeid).toBe(7);
@@ -91,6 +92,7 @@ describe('device result authorship', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: 'success', message: 'Data processed successfully' });
     expect(mocks.findAscension).toHaveBeenCalledWith(3, 1234);
+    expect(mocks.resultEntry).toHaveBeenCalledWith(3, expect.any(Object), 'MindRay');
     const [, finalData] = mocks.resultEntry.mock.calls[0];
     expect(finalData).toMatchObject({ employeeid: 7, ascensionid: 1234, testid: 11, csvid: 'csv-500', ptid: 'pt-900' });
     expect(finalData.fields).toEqual([{ fieldid: 21, value: '6.1', originalvalue: '6.1', field: 'White cells', entrymode: 'automatic' }]);

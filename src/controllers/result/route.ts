@@ -45,6 +45,7 @@ import {
 import { handleOverLoad } from "../../hooks/helper";
 import { TestResultsAuditLogsController } from "./testResultsAuditLogsController";
 import { getTestTrendsHandler } from "../creator/testTrendsHandler";
+import { AnalyzerResultTransmissionController } from "./AnalyzerResultTransmissionController";
 
 const router = express.Router();
 
@@ -120,6 +121,7 @@ router.get('/api/v1/result/auditlogs/paginated', TestResultsAuditLogsController.
 router.get('/api/v1/result/auditlogs/:id', handleOverLoad(TestResultsAuditLogsController.getById));
 router.get('/api/v1/result/auditlogs', TestResultsAuditLogsController.listAll);
 router.delete('/api/v1/result/auditlogs/:id', TestResultsAuditLogsController.delete);
+router.get('/api/v1/result/analyzer-transmissions', requireLaboratoryWorkflowRole, AnalyzerResultTransmissionController.listPaginated);
 
 
 router.post('/api/v1/result/printingtracking', ResultPrintingTrackingController.create);

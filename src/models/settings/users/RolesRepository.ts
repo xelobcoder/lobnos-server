@@ -114,11 +114,22 @@ export default class RolesRepository {
 			const changingActivation = roleData.activation!==undefined&&Number(roleData.activation)!==Number(current.activation);
 			const changingSession=changingAccess||changingPassword||changingActivation;
 			if (changingActivation || changingPassword) await revokePasswordSessions(trx, 'staff', employeeId);
-			return trx(this.tablename).where({employeeid:employeeId}).update({
-				...roleData,
+			const updateData = { ...roleData };
+			const pin = roleData.pin == null ? '' : String(roleData.pin).trim();
+			if (pin) {
+				if (!/^\d{4}$/.test(pin)) throw new Error('Invalid pin');
+				updateData.pin = null;
+				updateData.pin_hash = await bcrypt.hash(pin, 10);
+			} else {
+				delete updateData.pin;
+			}
+			const updated = await trx(this.tablename).where({employeeid:employeeId}).update({
+				...updateData,
 				...(changingPassword && roleData.password_changed_on === undefined ? { password_changed_on: new Date() } : {}),
 				...(changingSession ? { access_revision: Number(current.access_revision || 0) + 1 } : {}),
 			});
+			if (typeof updated !== 'number') throw new Error('Failed to update staff account');
+			return updated;
 		});
 	}
 

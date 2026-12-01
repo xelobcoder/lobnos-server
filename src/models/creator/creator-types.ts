@@ -23,6 +23,7 @@ export type resultEntryType = {
      isScan: boolean,
      hasDrugs: boolean, drugs: drugsType[]
 }
+export type AnalyzerDeviceName = 'MindRay' | 'AgileS20' | 'BioeLab';
 export interface CreationRule {
      name: string;
      value?: string;

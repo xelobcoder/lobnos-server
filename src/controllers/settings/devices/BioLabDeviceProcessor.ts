@@ -2,6 +2,8 @@ import DeviceProcessorBase, { IObxResult } from "./DevicePrecessorBase";
 import { BioLabInterfacingMessage } from "./interface/IBioLab";
 
 class BioLabDeviceProcessor extends DeviceProcessorBase<BioLabInterfacingMessage> {
+     protected readonly deviceName: 'BioeLab' = 'BioeLab';
+
      protected extractPatientId(payload: BioLabInterfacingMessage): string {
           return payload.PatientID;
      }

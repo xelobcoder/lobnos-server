@@ -17,7 +17,7 @@ vi.mock('../../../hooks/configuration', () => ({
 vi.mock('../../../middleware/resolveLoginTenant', () => ({ LOGIN_ROUTES: [] }));
 vi.mock('../../../models/Tenancy/tenancyRepo', () => ({ TenancyRepository: class {} }));
 vi.mock('../../../models/settings/users/TokenValidator', () => ({
-     default: class { validateAccessToken = mocks.validate; decodeAccessToken = mocks.decode; },
+     default: class { initializeSecretKey = vi.fn(); validateAccessToken = mocks.validate; decodeAccessToken = mocks.decode; },
 }));
 vi.mock('../../../models/settings/users/RolesRepository', () => ({
      default: class { getRoleByEmail = mocks.role; },
@@ -93,19 +93,9 @@ describe('authenticated sales report route', () => {
           expect((await get(validQuery.replace('tenantId=3', 'tenantId=4'))).status).toBe(403);
           expect(mocks.generate).not.toHaveBeenCalled();
      });
-     it.each(['scientist', 'receptionist', 'clinician', 'patient'])('does not allow %s to read financial reports', async role => {
+     it.each(['scientist', 'receptionist', 'clinician', 'patient', 'cashier'])('does not allow %s to read financial reports', async role => {
           mocks.role.mockResolvedValue({ employeeid: 8, role, branch: 2 });
           expect((await get()).status).toBe(403);
-          expect(mocks.generate).not.toHaveBeenCalled();
-     });
-     it('allows a cashier to read branch-scoped daily sales only for today', async () => {
-          mocks.role.mockResolvedValue({ employeeid: 8, role: 'cashier', branch: 2 });
-          const today = new Date();
-          const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-          expect((await get(`tenantId=3&branchid=2&from=${date}&to=${date}`)).status).toBe(200);
-          expect(mocks.generate).toHaveBeenCalledWith(3, expect.objectContaining({ branchid: '2', from: date, to: date }));
-          mocks.generate.mockClear();
-          expect((await get(validQuery)).status).toBe(403);
           expect(mocks.generate).not.toHaveBeenCalled();
      });
      it.each(['admin', 'accountant', 'manager'])('does not let %s cross branches or forge a requester role', async role => {
@@ -153,6 +143,24 @@ describe('authenticated sales report route', () => {
           expect(status).toHaveBeenLastCalledWith(401);
           requireSalesReportAccess({ authUser: { role: 'admin', tenantId: 3, branch: 2 }, query: { tenantId: '4' } } as any, response, next);
           expect(status).toHaveBeenLastCalledWith(403);
+          expect(next).not.toHaveBeenCalled();
+     });
+     it.each(['admin', 'accountant', 'manager'])('allows %s to access detailed sales breakdown data', role => {
+          const next = vi.fn();
+          requireSalesReportAccess({
+               authUser: { role, tenantId: 3, branch: 2 },
+               query: { tenantId: '3', branchid: '2', from: '2026-10-19', to: '2026-10-19' },
+          } as any, { status: vi.fn().mockReturnThis(), json: vi.fn() } as any, next);
+          expect(next).toHaveBeenCalledOnce();
+     });
+     it('denies cashiers access to detailed sales breakdown data', () => {
+          const status = vi.fn().mockReturnThis();
+          const next = vi.fn();
+          requireSalesReportAccess({
+               authUser: { role: 'cashier', tenantId: 3, branch: 2 },
+               query: { tenantId: '3', branchid: '2', from: '2026-10-19', to: '2026-10-19' },
+          } as any, { status, json: vi.fn() } as any, next);
+          expect(status).toHaveBeenCalledWith(403);
           expect(next).not.toHaveBeenCalled();
      });
 });

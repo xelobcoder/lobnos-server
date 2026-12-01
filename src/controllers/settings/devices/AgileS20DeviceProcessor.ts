@@ -4,6 +4,8 @@ import { extractPidPatientId, normalizeObxSegments } from "./hl7SegmentHelpers";
 
 
 class AgileS20DeviceProcessor extends DeviceProcessorBase<IInterfacingDevicePayload> {
+     protected readonly deviceName: 'AgileS20' = 'AgileS20';
+
      protected extractPatientId(payload: IInterfacingDevicePayload): string {
           return extractPidPatientId(payload);
      }

@@ -1,14 +1,12 @@
 import User from "../LobnosAuth/user";
 import { Request, response, Response } from "express";
-import { customError, responseError, paginationQuery, promisifyQuery, rowAffected } from "../hooks/helper";
+import { customError, responseError, paginationQuery, promisifyQuery } from "../hooks/helper";
 import { OperationsFailures } from "../models/operations/types";
-import Security from "../models/security/securityClass";
 import logger from "../hooks/logger";
 import RolesRepository from "../models/settings/users/RolesRepository";
 import RolesAuditRepository from "../models/settings/users/RolesAuditRepository";
 import { TiifuWorkingClass } from "../database/TiifuWorkingClass";
 import KnexConnection from "../database/KnexConnections";
-import knex from "knex";
 import { NotificationDispatcher } from "../models/application/notifications/services/NotificationDispatcher";
 import { formatTenantLoginUsername } from "../models/auth/TenantLoginUsername";
 import { getAuthUser } from "../middleware/authority";
@@ -124,7 +122,7 @@ const createNewAccount = async (req: NewAccountRequest): Promise<{ userId: numbe
                updated_on: new Date(),
                date_created: new Date(),
                activation: 1,
-               pin: req.body.pin ? parseInt(req.body.pin) : 0,
+               pin: req.body.pin,
           });
 
           const loginUsername = await formatTenantLoginUsername(tenantId, 'staff', Number(insertResult));
@@ -341,10 +339,10 @@ const updateUserBasicInfo = async (body: any, tenantId: number, isUser: boolean 
      const passwordHash = password ? await roleRepo.hashPassword(password) : null;
 
 
-     const isPinUnique = await knex('roles')
+     const isPinUnique = pin ? await knex('roles')
           .where('pin', pin)
           .andWhereNot('employeeid', employeeid)
-          .first();
+          .first() : null;
 
      if (isPinUnique) {
           throw new Error("PIN is already in use");
@@ -383,13 +381,13 @@ const updateUserBasicInfo = async (body: any, tenantId: number, isUser: boolean 
                alternativeMobile: altMobile || alternativeMobile || null,
                role: role,
                branch: branch == null || branch === '' ? null : Number(branch),
-               pin: pin ? parseInt(pin.toString()) : null,
                dob: dob || null,
                firstname: firstname || null,
                middlename: middlename || null,
                lastname: lastname || null,
                staff_designation: designation || null,
           };
+          if (pin != null && String(pin).trim() !== '') updatePayload.pin = String(pin).trim();
 
           if (passwordHash) {
                updatePayload.password = passwordHash;

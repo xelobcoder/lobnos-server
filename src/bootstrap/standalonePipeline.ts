@@ -77,6 +77,7 @@ export const LOCAL_MIGRATIONS = [
      '20261103_cash_flow_reviews',
      '20261103_pharmacy_procurement',
      '20261103_result_save_identity',
+     '20261201_analyzer_result_transmissions',
      '20261104_pharmacy_order_workspace',
      '20261105_pharmacy_quantity_orders',
      '20261106_pharmacy_local_accounts',

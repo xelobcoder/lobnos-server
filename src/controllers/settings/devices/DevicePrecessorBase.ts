@@ -4,6 +4,7 @@ import { TestAscension } from "../../../models/operations/ascension";
 import TestCreationRulesRepository from "../../../models/TestCreation/TestCreationRulesRepository";
 import { testpanel } from "../../../testpanel/testpanelList";
 import { PRIME_LAB_SYS_DEVICE_CONFIG } from "./constants/config";
+import type { AnalyzerDeviceName } from "../../../models/creator/creator-types";
 
 export interface IObxResult {
      fieldid: number;
@@ -28,6 +29,7 @@ export interface IDeviceInterfaceData {
 
 abstract class DeviceProcessorBase<TPayload> {
      protected readonly tenantId: number;
+     protected abstract readonly deviceName: AnalyzerDeviceName;
 
      constructor(tenantId: number) {
           this.tenantId = tenantId;
@@ -123,7 +125,7 @@ abstract class DeviceProcessorBase<TPayload> {
                hasDrugs: false
           };
 
-          const resultEntry = await new Creator(knownTestId).resultEntry(this.tenantId, finalData as any);
+          const resultEntry = await new Creator(knownTestId).resultEntry(this.tenantId, finalData as any, this.deviceName);
 
           return {
                status: resultEntry ? "success" : "error",

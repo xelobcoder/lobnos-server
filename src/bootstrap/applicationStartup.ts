@@ -53,6 +53,7 @@ import { bootstrapInstrumentMaintenance } from "../models/QualityControl/Instrum
 import { ensureManualParameterRerunSchema } from "../models/operations/ManualParameterRerunSchema";
 import { ensureParameterDefinitionSchema } from "../models/TestCreation/parameterSchema";
 import { up as bootstrapResultSaveSchema } from "../cron/command-line-tool-database/migrations/20261103_result_save_identity";
+import { up as bootstrapAnalyzerResultTransmissions } from "../cron/command-line-tool-database/migrations/20261201_analyzer_result_transmissions";
 import { up as bootstrapPharmacyReturnValue } from "../cron/command-line-tool-database/migrations/20261107_pharmacy_return_value";
 import { bootstrapAppointmentTables } from "../models/appointments/AppointmentBootstrapper";
 import { bootstrapDefaultBranch } from "../models/application/branches/BranchBootstrapper";
@@ -133,6 +134,7 @@ export async function bootstrapTenants(): Promise<{ readyTenants: number[]; acco
           if (!forceMigration && currentBootstrap) {
                try {
                     await bootstrapInstrumentMaintenance(tenant.tenantId);
+                    await bootstrapAnalyzerResultTransmissions(await KnexConnection(tenant.tenantId));
                } catch (error: any) {
                     logger.error(`[Bootstrap] Tenant ${tenant.tenantId} (${tenant.facilityCode}) maintenance schema upgrade failed for database ${tenant.databaseName}: ${error?.message || error}`);
                     throw error;
@@ -194,6 +196,7 @@ export async function runApplicationBootstrappers(
      await bootstrapCalculationAndQcTables(tenantId);
      await bootstrapInstrumentMaintenance(tenantId);
      await bootstrapResultSaveSchema(await KnexConnection(tenantId));
+     await bootstrapAnalyzerResultTransmissions(await KnexConnection(tenantId));
      await ensureManualParameterRerunSchema(await KnexConnection(tenantId));
      await ensureParameterDefinitionSchema(await KnexConnection(tenantId));
      await bootstrapOperationsWorkflow(tenantId);

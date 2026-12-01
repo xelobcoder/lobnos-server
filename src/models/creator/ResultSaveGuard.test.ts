@@ -111,6 +111,7 @@ function setup(extra: Record<string, any[]> = {}) {
           })),
           lab_result_approval_events: [{ ascensionid: 1, revision: 0, employeeid: 8 }],
           test_results_audit_log: [{ id: 100, ascensionid: 1, value: "historical synthetic ciphertext" }],
+          lab_analyzer_result_transmissions: [],
           ...extra,
      });
      // Outside-transaction preflight reads only; all mutations use the transactional adapter.
@@ -132,9 +133,9 @@ function setup(extra: Record<string, any[]> = {}) {
      vi.mocked(KnexConnection).mockResolvedValue(db);
      vi.spyOn(Creator.prototype, "canPrintResult").mockResolvedValue(true);
      vi.spyOn(Creator.prototype, "canEnterResult").mockResolvedValue(true);
-     const save = async (data = request(), tenant = 1) => {
+     const save = async (data = request(), tenant = 1, analyzerDevice?: "MindRay" | "AgileS20" | "BioeLab") => {
           const creator = new Creator(3);
-          await creator.resultEntry(tenant, data as any);
+          await creator.resultEntry(tenant, data as any, analyzerDevice);
           return { changed: creator.resultSaveChanged, replayed: creator.resultSaveReplayed };
      };
      return { store, save, db };
@@ -360,6 +361,24 @@ describe("laboratory result save retry integrity (real Creator write path)", () 
           expect(await save(data)).toEqual({ changed: false, replayed: false });
           await save(request({ fields: [field(10, "")] }));
           expect(await save(request({ fields: [field(10, "")] }))).toEqual({ changed: false, replayed: false });
+     });
+     it("retains every analyzer transmission and marks its history after a manual save", async () => {
+          const { save, store } = setup();
+          const analyzerResult = request({ fields: [{ ...field(), entrymode: "automatic" }] });
+
+          await save(analyzerResult, 1, "MindRay");
+          await save(analyzerResult, 1, "MindRay");
+
+          const transmissions = store.rows("lab_analyzer_result_transmissions");
+          expect(transmissions).toHaveLength(2);
+          expect(transmissions.map(row => decrypt_value(row.transmitted_value))).toEqual(["7", "7"]);
+          expect(transmissions.every(row => row.device === "MindRay" && row.received_by === 9)).toBe(true);
+
+          await save(request());
+
+          const overridden = store.rows("lab_analyzer_result_transmissions");
+          expect(overridden).toHaveLength(2);
+          expect(overridden.every(row => row.manual_override_by === 9 && row.manual_override_at instanceof Date)).toBe(true);
      });
      it("blocks existing ambiguous current rows without updating or deleting any clinical history", async () => {
           const rows = [1, 2].map((id) => ({

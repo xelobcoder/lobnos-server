@@ -293,3 +293,13 @@ export const isAuthorizedRoleAdmin = async (request: Request<any, any, any, any>
      request.query.tenantId = String(actor.tenantId);
      next();
 };
+
+export const isAuthorizedRoleDailySalesBreakdown = (request: Request<any, any, any, any>, response: Response, next: NextFunction) => {
+     const actor = (request as any).authUser;
+     if (!actor) return customError('Authentication required', 401, response);
+     if (!roleAllowed(actor.role, ['admin', 'accountant', 'manager'])) {
+          return customError(OperationsFailures.dontHaveAccessPermission, 403, response);
+     }
+     request.query.tenantId = String(actor.tenantId);
+     return next();
+};
