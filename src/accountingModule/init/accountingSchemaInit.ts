@@ -170,6 +170,17 @@ async function ensureFinalizedClosureUpdateTrigger(knex: Knex): Promise<void> {
           .map(column => `OLD.${quote(column)} <=> NEW.${quote(column)}`);
      const allowedBackfill = [rangeBackfill, ...unchanged].join(' AND ');
 
+     const legacyTriggerResult = await knex.raw(
+          "SELECT TRIGGER_NAME, ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ? AND EVENT_MANIPULATION = 'UPDATE' AND LOCATE(?, ACTION_STATEMENT) > 0",
+          ['financial_day_closures', 'FINANCIAL_RECORD_FINALIZED'],
+     );
+     const legacyTriggers = Array.isArray(legacyTriggerResult?.[0]) ? legacyTriggerResult[0] : legacyTriggerResult;
+     for (const trigger of Array.isArray(legacyTriggers) ? legacyTriggers : []) {
+          if (trigger.TRIGGER_NAME) {
+               await knex.raw('DROP TRIGGER IF EXISTS ??', [String(trigger.TRIGGER_NAME)]);
+          }
+     }
+
      await knex.raw('DROP TRIGGER IF EXISTS trg_fin_closure_finalized_update');
      await knex.raw(`CREATE TRIGGER trg_fin_closure_finalized_update BEFORE UPDATE ON financial_day_closures FOR EACH ROW BEGIN IF OLD.status = 'finalized' AND NOT (${allowedBackfill}) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'FINANCIAL_DAY_FINALIZED'; END IF; END`);
 }
