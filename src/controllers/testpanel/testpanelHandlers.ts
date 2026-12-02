@@ -15,6 +15,8 @@ import { generateNextTestPanelId } from "../../testpanel/testPanelId";
 import { testPanelCache } from "../../services/cache/testPanelCache";
 import { ensureMasterTestLinkColumn, MASTER_TEST_LINK_COLUMN } from "../../testpanel/masterCatalog";
 import { TestPanelRepository } from "../../testpanel/TestPanelRepository";
+import { getAuthUser } from "../../middleware/authority";
+import TestPanelConfigurationAuditRepository from "../../models/TestCreation/TestPanelConfigurationAuditRepository";
 
 
 // Category Handlers
@@ -210,7 +212,7 @@ export const putTestPanelQcRequirement = async (req: Request, res: Response) => 
           }
 
           const { found, updated } = await new TestPanelRepository()
-               .updateQcRequirement(tenantId, testId, Boolean(rawRequirement));
+               .updateQcRequirement(tenantId, testId, Boolean(rawRequirement), getAuthUser(req)?.employeeid);
           if (!found) return customError('Test panel not found', 404, res);
           if (updated > 0) await testPanelCache.invalidate(tenantId);
           res.send({ status: 'success', testid: testId, requiresQc: Boolean(rawRequirement) });
@@ -277,6 +279,25 @@ export const getTestPanelCreationRule = async (req: Request<{}, {}, {}, { testid
      } catch (err) {
           console.log(err)
           responseError(res);
+     }
+};
+
+export const getTestPanelConfigurationAudit = async (req: Request<{}, {}, {}, {
+     testid?: string; tenantId?: string; page?: string; count?: string;
+}>, res: Response) => {
+     const tenantId = Number(req.query.tenantId);
+     const testId = Number(req.query.testid);
+     const page = Number(req.query.page || 1);
+     const count = Number(req.query.count || 25);
+     if (!Number.isSafeInteger(tenantId) || tenantId <= 0 || !Number.isSafeInteger(testId) || testId <= 0)
+          return customError("Valid tenantId and testid are required", 400, res);
+     if (!Number.isSafeInteger(page) || page <= 0 || !Number.isSafeInteger(count) || count <= 0 || count > 100)
+          return customError("page must be positive and count must be between 1 and 100", 400, res);
+     try {
+          const result = await new TestPanelConfigurationAuditRepository(tenantId).list(testId, page, count);
+          return res.send({ status: "success", result: result.entries, total: result.total, page, count });
+     } catch (error) {
+          responseError(res, error);
      }
 };
 
@@ -357,46 +378,15 @@ export const putBulkTestPricingUpdate = async (req: Request<{}, {}, { tests: { t
           if (!Array.isArray(tests) || tests.length === 0) {
                return customError("Tests array is required and must not be empty", 400, res);
           }
+          if (tests.some(({ testid, price, cost }) => !testid || price === undefined || cost === undefined))
+               return customError("Each test must have testid, price, and cost", 400, res);
 
-          const connection = await KnexConnection(tenantId);
-          const trx = await connection.transaction();
-
-          try {
-               for (const test of tests) {
-                    const { testid, price, cost } = test;
-                    if (!testid || price === undefined || cost === undefined) {
-                         await trx.rollback();
-                         return customError("Each test must have testid, price, and cost", 400, res);
-                    }
-
-                    await trx('test_panels')
-                         .where({ id: testid })
-                         .update({
-                              price
-                         });
-
-
-                    await trx("testdetails")
-                         .where({ testid: testid })
-                         .update({
-                              testprice: price,
-                              testcost: cost,
-                              updatedon: trx.fn.now()
-                         });
-               }
-
-               await trx.commit();
-               await testPanelCache.invalidate(tenantId);
-               res.send({ message: "Test pricing updated successfully", statusCode: 200, status: "success" });
-          } catch (err) {
-               console.log(err)
-               await trx.rollback();
-               logger.error(err);
-               customError("Failed to update test pricing", 500, res);
-          }
+          await new TestPanelRepository().updateBulkPricing(tenantId, tests, getAuthUser(req)?.employeeid);
+          await testPanelCache.invalidate(tenantId);
+          res.send({ message: "Test pricing updated successfully", statusCode: 200, status: "success" });
      } catch (err) {
           logger.error(err);
-          customError("Something went wrong", 500, res);
+          customError("Failed to update test pricing", 500, res);
      }
 };
 

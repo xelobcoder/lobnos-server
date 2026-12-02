@@ -531,7 +531,9 @@ export const getAudit = async (req: Request, res: Response) => {
           const patientid = positiveInt(req.query.patientid);
           const page = Math.max(1, positiveInt(req.query.page) || 1);
           const query = connection('patient_portal_audit')
-               .select('id', 'patientid', 'actor_type', 'actor_id', 'action', 'resource', 'resource_id', 'ip_address', 'created_at')
+               .select('id', 'patientid', 'actor_type', 'actor_id', 'action', 'resource', 'resource_id', 'ip_address',
+                    'location_city', 'location_region', 'location_country', 'location_country_code', 'location_accuracy_km',
+                    'user_agent', 'created_at')
                .orderBy('id', 'desc').limit(50).offset((page - 1) * 50);
           if (patientid) query.where({ patientid });
           return ok(res, await query);

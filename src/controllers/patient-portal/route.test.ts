@@ -7,6 +7,7 @@ import { handleOverLoad } from '../../hooks/helper';
 const mocks = vi.hoisted(() => ({
      standing: vi.fn(), role: vi.fn(), session: vi.fn(), sessionValid: vi.fn(),
      list: vi.fn(), resend: vi.fn(), create: vi.fn(), authenticate: vi.fn(), endSessions: vi.fn(), audit: vi.fn(),
+     resolveLocation: vi.fn(),
 }));
 vi.mock('../../hooks/helper', () => ({
      customError: (message: string, status: number, res: any) => res.status(status).send({ status: 'error', statusCode: status, message }),
@@ -34,6 +35,7 @@ vi.mock('../../models/patient-portal/PatientPortalAccountService', async (import
 });
 vi.mock('../../models/patient-portal/PatientPortalBootstrapper', () => ({ bootstrapPatientPortal: vi.fn() }));
 vi.mock('../../models/patient-portal/PatientPortalAudit', () => ({ recordPortalAudit: mocks.audit }));
+vi.mock('../../models/security/SignInLocation', () => ({ resolveSignInLocation: mocks.resolveLocation }));
 
 import { checkTokenExists, patientRouteAllowed } from '../../middleware/validateTenancy';
 import { configuration } from '../../hooks/configuration';
@@ -119,6 +121,7 @@ describe('patient portal authentication boundaries', () => {
      const original = { ...configuration };
      beforeEach(() => {
           vi.clearAllMocks();
+          mocks.resolveLocation.mockResolvedValue(null);
           vi.stubEnv('ACCESS_TOKEN_SECRET', SECRET);
           configuration.isMultiTenant = true;
           configuration.defaultTenantId = 3;
@@ -333,15 +336,28 @@ describe('patient portal authentication boundaries', () => {
      });
 
      it('issues a patient-scoped token after valid credentials and ends that session on logout', async () => {
+          mocks.resolveLocation.mockResolvedValue({
+               city: 'Accra', region: 'Greater Accra', country: 'Ghana', countryCode: 'GH', accuracyRadiusKm: 40,
+          });
+          const browserUserAgent = 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0';
           mocks.authenticate.mockResolvedValue({
                ok: true, account: { session_version: 2 },
                patient: { patientid: 21, firstname: 'Ama', lastname: 'Mensah', fullpatientid: 'PT21' },
           });
           const res = response();
           await authenticatePatientPortal({
-               query: { tenantId: '4' }, body: { username: 'P21', password: 'Secure123' },
+               query: { tenantId: '4' },
+               ip: '8.8.8.8',
+               headers: { 'user-agent': 'node' },
+               body: { username: 'P21', password: 'Secure123', browserInfo: { userAgent: browserUserAgent } },
           } as any, res as any);
           expect(mocks.authenticate).toHaveBeenCalledWith(21, 'Secure123');
+          expect(mocks.audit).toHaveBeenCalledWith(4, expect.objectContaining({
+               action: 'login.success',
+               ipAddress: '8.8.8.8',
+               userAgent: browserUserAgent,
+               location: expect.objectContaining({ city: 'Accra', country: 'Ghana' }),
+          }));
           const payload = res.send.mock.calls[0][0];
           expect(jwt.verify(payload.accessToken, SECRET)).toMatchObject({
                role: 'patient', patientid: 21, tid: 4, sv: 2, clientType: 'patient-portal',

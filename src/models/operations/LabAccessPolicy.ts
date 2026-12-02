@@ -5,7 +5,7 @@ import ResultSettings from "../application/appsettings/result-settings/resultSet
 export const controlsFail = (message: string, statusCode = 400): never => {
      throw Object.assign(new Error(message), { statusCode });
 };
-export const labSupervisor = (actor: { role: string }) => roleAllowed(actor.role, ["admin", "manager"]);
+export const labSupervisor = (actor: { role: string }) => roleAllowed(actor.role, ["admin", "manager", "head_of_laboratory"]);
 export async function labAccessSettings(db: any) {
      const stored = await db("lab_access_settings").where({ id: 1 }).first();
      return {

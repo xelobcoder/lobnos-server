@@ -18,7 +18,7 @@ describe('TestCatalogManagement', () => {
           expect(await management.updateBulkPricing(8, [{ ...changes[0], testid: 0 }])).toBe('invalid');
           expect(repository.updateBulkPricing).not.toHaveBeenCalled();
           expect(await management.updateBulkPricing(8, changes)).toBe('updated');
-          expect(repository.updateBulkPricing).toHaveBeenCalledWith(8, changes);
+          expect(repository.updateBulkPricing).toHaveBeenCalledWith(8, changes, undefined);
           expect(cache.invalidate).toHaveBeenCalledWith(8);
      });
 
@@ -78,7 +78,7 @@ describe('TestCatalogManagement', () => {
           expect(await management.renameTest(8, 2, 'Current')).toBe('unchanged');
           expect(await management.renameTest(8, 2, 'Renamed')).toBe('duplicate');
           expect(await management.renameTest(8, 2, 'New name')).toBe('updated');
-          expect(repository.renameTest).toHaveBeenCalledWith(8, 2, 'New name');
+          expect(repository.renameTest).toHaveBeenCalledWith(8, 2, 'New name', undefined);
           expect(cache.invalidate).toHaveBeenCalledOnce();
      });
 });

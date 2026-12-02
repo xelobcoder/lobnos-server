@@ -2,6 +2,7 @@ import { Knex } from 'knex';
 import KnexConnection from '../../database/KnexConnections';
 import { up as migratePatientPortal } from '../../cron/command-line-tool-database/migrations/20261019_patient_portal';
 import { up as migratePatientEngagement } from '../../cron/command-line-tool-database/migrations/20261021_patient_portal_engagement';
+import { up as migrateSignInAuditLocation } from '../../cron/command-line-tool-database/migrations/20261205_signin_audit_location';
 import { bootstrapHomeCollectionTables } from '../operations/sample/HomeCollection/BootstrapHomeCollection';
 import { ensurePortalLoginAttemptSecurity } from '../auth/LoginAttemptSecurity';
 
@@ -13,6 +14,7 @@ export async function bootstrapPatientPortal(tenantId: number): Promise<Knex> {
      let ready = readiness.get(connection);
      if (!ready) {
           ready = migratePatientPortal(connection)
+               .then(() => migrateSignInAuditLocation(connection))
                .then(() => ensurePortalLoginAttemptSecurity(connection))
                .then(() => bootstrapHomeCollectionTables(tenantId))
                .then(() => migratePatientEngagement(connection))

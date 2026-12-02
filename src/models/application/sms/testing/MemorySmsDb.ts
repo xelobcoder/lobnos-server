@@ -8,6 +8,7 @@ export function memorySmsDb(initial: Record<string, any[]> = {}) {
         const table = tableName(source), alias = source.split(/\s+as\s+/i)[1];
         const conditions: Array<{ test: (row: any) => boolean; or: boolean }> = [];
         const joins: any[] = [], orders: any[] = []; let limit = Infinity, offset = 0, columns: string[] = [];
+        let countAlias: string | null = null;
         const test = (row: any) => conditions.reduce((result, condition, index) => index === 0 ? condition.test(row) : condition.or ? result || condition.test(row) : result && condition.test(row), true);
         function condition(args: any[], or = false) {
             const [field, op, expected] = args;
@@ -47,12 +48,16 @@ export function memorySmsDb(initial: Record<string, any[]> = {}) {
             whereNotIn(column: string, values: any[]) { conditions.push({test:row=>!values.includes(value(row,column)),or:false});return this; },
             whereNull(column: string) { conditions.push({test:row=>value(row,column)==null,or:false});return this; },
             whereNotNull(column: string) { conditions.push({test:row=>value(row,column)!=null,or:false});return this; },
+            count(expression: string) { countAlias = expression.split(/\s+as\s+/i)[1] || 'count';return this; },
             orderBy(column: string,direction='asc') {orders.push([column,direction]);return this;},
             forUpdate(){return this;},skipLocked(){return this;},limit(n:number){limit=n;return this;},offset(n:number){offset=n;return this;},
             select(...selected:string[]){columns=selected;return this;},
             join(source:string,left:string,right:string){joins.push([source,left,right,false]);return this;},
             leftJoin(source:string,left:string,right:string){joins.push([source,left,right,true]);return this;},
-            async first(...selected:string[]) {const row=rows()[0];return row?structuredClone(bare(row)):undefined;},
+            async first(...selected:string[]) {
+                if(countAlias){const result={[countAlias]:rows().length};countAlias=null;return result;}
+                const row=rows()[0];return row?structuredClone(bare(row)):undefined;
+            },
             async update(patch:any) {let changed=0;for(const row of data[table]||[])if(test({...row,...Object.fromEntries(alias?Object.entries(row).map(([key,val])=>[alias+'.'+key,val]):[])})){Object.assign(row,patch);changed++;}return changed;},
             async del(){const before=(data[table]||[]).length;data[table]=(data[table]||[]).filter(row=>!test(row));return before-data[table].length;},
             insert(input:any){let ignore=false;const operation:any={onConflict(){return this;},ignore(){ignore=true;return this;},then(resolve:any,reject:any){try{

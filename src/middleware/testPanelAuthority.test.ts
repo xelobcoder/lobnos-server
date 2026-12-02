@@ -7,7 +7,7 @@ vi.mock('../database/KnexConnections', () => ({ default: vi.fn() }));
 vi.mock('./authority', () => ({ getAuthUser: (req: Request & { authUser?: unknown }) => req.authUser || null }));
 import KnexConnection from '../database/KnexConnections';
 import { AuthUser } from './authority';
-import { canDelegateTestPanelAccess, canManageTestPanelPricing, canManageTestPanels, canViewTestPanels, hasTestPanelPermission, hasTestPanelViewPermission, requireSuperAdminTestPanelDeletion, requireTestPanelDelegation, requireTestPanelManagement, requireTestPanelPricingAccess, requireTestPanelView } from './testPanelAuthority';
+import { canApproveTestPanelConfigurations, canDelegateTestPanelAccess, canManageTestPanelPricing, canManageTestPanels, canViewTestPanels, hasTestPanelPermission, hasTestPanelViewPermission, requireSuperAdminTestPanelDeletion, requireTestPanelDelegation, requireTestPanelManagement, requireTestPanelPricingAccess, requireTestPanelView, requiresTestPanelConfigurationApproval } from './testPanelAuthority';
 import { getTestPanelStaffAccess, updateTestPanelStaffAccess } from '../controllers/testpanel/testPanelStaffAccess';
 import { getTestPanelPricingAccess, updateTestPanelPricingAccess } from '../controllers/testpanel/testPanelPricingAccess';
 import RolesAuditRepository from '../models/settings/users/RolesAuditRepository';
@@ -45,6 +45,24 @@ async function setup() {
 }
 
 describe('delegated test-panel management', () => {
+    it('requires scientists to submit configuration changes for review and limits approvals to managers and administrators', () => {
+        expect(requiresTestPanelConfigurationApproval('scientist')).toBe(true);
+        expect(requiresTestPanelConfigurationApproval('labscientist')).toBe(true);
+        expect(requiresTestPanelConfigurationApproval('head_of_laboratory')).toBe(false);
+        expect(requiresTestPanelConfigurationApproval('manager')).toBe(false);
+        expect(requiresTestPanelConfigurationApproval('admin')).toBe(false);
+    });
+
+    it('requires a current branch-scoped management grant for non-admin approvers', async () => {
+        const db = await setup();
+        const manager = { ...actor, role: 'manager' };
+        await db('roles').update({ role: 'manager', permissions: JSON.stringify({ testPanels: { manage: true } }) });
+        expect(await canApproveTestPanelConfigurations(manager)).toBe(true);
+        expect(await canApproveTestPanelConfigurations({ ...manager, branch: 9 })).toBe(false);
+        await db('roles').update({ permissions: JSON.stringify({ testPanels: { manage: false } }) });
+        expect(await canApproveTestPanelConfigurations(manager)).toBe(false);
+    });
+
     it('uses a strict, explicit grant, not broad settings or administration flags', () => {
         expect(hasTestPanelPermission('scientist', { administration: { update: true }, pageAccess: { settings: true } })).toBe(false);
         expect(hasTestPanelPermission('scientist', '')).toBe(false);
@@ -315,7 +333,7 @@ describe('delegated test-panel management', () => {
             } else if (/\/api\/v1\/testpanel\/staff-access/.test(line)) {
                 expect(line).toContain('requireTestPanelDelegation');
             } else {
-                expect(line).toMatch(/requireTestPanelManagement|requireTestPanelPricingAccess|requireOwnerRole/);
+                expect(line).toMatch(/requireTestPanelManagement|requireTestPanelPricingAccess|requireTestPanelApproval|requireOwnerRole/);
             }
         }
         expect(panelRoutes.find(line => /router\.get\('\/api\/v1\/testpanel\/staff-access'/.test(line))).toContain('requireTestPanelDelegation');
@@ -323,6 +341,7 @@ describe('delegated test-panel management', () => {
             expect(line).toContain('requireTestPanelManagement');
         }
         expect(panelRoutes.find(line => /router\.get\("\/api\/v1\/testpanel\/list"/.test(line))).toContain('requireTestPanelView');
+        expect(panelRoutes.find(line => /configuration-audit/.test(line))).toContain('requireTestPanelView');
         expect(panelRoutes.find(line => /router\.get\("\/api\/v1\/testpanel\/management\/list"/.test(line))).toContain('requireTestPanelView');
         expect(panelRoutes.find(line => /router\.get\("\/api\/v1\/testpanel\/list\/bulk"/.test(line))).not.toContain('requireTestPanelView');
         expect(panelRoutes.find(line => /router\.put\("\/api\/v1\/testpanel\/bulkpricing"/.test(line))).toContain('requireTestPanelPricingAccess');

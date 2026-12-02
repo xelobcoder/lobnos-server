@@ -83,6 +83,12 @@ describe("result validation integrity", () => {
           expect(await service.approve(1, 7, 4, 5)).not.toBe(true);
           expect(store.rows('lab_result_approval_events')).toHaveLength(0);
      });
+     it('allows the Head of Laboratory to validate even when not individually selected', async () => {
+          const { store, service } = setup({}, 'paid', 0, { minvalidation: 1, maxvalidation: 1 });
+          vi.mocked(ResultSettings.canStaffApproveResult).mockResolvedValue(false);
+          await expect(service.approve(1, 7, 4, 5, undefined, 'head_of_laboratory')).resolves.toBe(true);
+          expect(store.rows('dbotestresultapproval')[0]).toMatchObject({ approvedBy: '7', isapproved: 1 });
+     });
      it('allows a sonographer to validate ultrasound without being on the configured validator list', async () => {
           const { store, service } = setup({}, 'paid', 0, { minvalidation: 1, maxvalidation: 1 });
           vi.mocked(ResultSettings.canStaffApproveResult).mockResolvedValue(false);

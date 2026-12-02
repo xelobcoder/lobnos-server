@@ -1,3 +1,5 @@
+import { recordTestPanelConfigurationAudit } from './TestPanelConfigurationAuditRepository';
+
 /** Analytical measurement limits are distinct from healthy-patient reference intervals. */
 const fail=(message:string):never=>{throw Object.assign(new Error(message),{statusCode:400});};
 const enabled=(value:any)=>value===true||value===1||value==='1';
@@ -38,13 +40,18 @@ export function cleanReportValidationRules(value:any){
  return rules;
 }
 export async function saveReportValidationRules(trx:any,id:number,rules:ReturnType<typeof cleanReportValidationRules>,employeeid:number|null){
-  const fields=await trx('testcreationrules').where({testid:id}).select('id');
+  const fields=await trx('testcreationrules').where({testid:id}).select('*');
   for(const rule of rules){if(!fields.some(f=>Number(f.id)===rule.fieldid))throw Object.assign(new Error('Parameter belongs to another test'),{statusCode:400});
+   const beforeParameter=fields.find(f=>Number(f.id)===rule.fieldid);
+   const beforeDelta=await trx('pls_delta_rules').where({testid:id,fieldid:rule.fieldid}).orderBy('id','desc');
    await trx('testcreationrules').where({id:rule.fieldid,testid:id}).update({linearity_enabled:rule.linearity_enabled,linearity_lower:rule.linearity_lower,linearity_upper:rule.linearity_upper});
-   const scope={testid:id,fieldid:rule.fieldid};const existing=await trx('pls_delta_rules').where(scope).orderBy('id','desc');
+   const afterParameter=await trx('testcreationrules').where({id:rule.fieldid,testid:id}).first();
+   const scope={testid:id,fieldid:rule.fieldid};const existing=beforeDelta;
    if(existing.length)await trx('pls_delta_rules').where(scope).update({active:false,updated_at:new Date()});
    // Do not introduce disabled specific rules that could mask existing inherited rules.
    if(rule.delta_enabled){const values={...scope,window_hours:rule.window_hours,max_absolute:rule.max_absolute,max_percent:rule.max_percent,action:rule.action,active:true,updated_at:new Date()};
     if(existing.length)await trx('pls_delta_rules').where({id:existing[0].id}).update(values);else await trx('pls_delta_rules').insert({...values,created_by:employeeid,created_at:new Date()});}
+   const afterDelta=await trx('pls_delta_rules').where(scope).orderBy('id','desc');
+   await recordTestPanelConfigurationAudit(trx,{testId:id,entityType:'report_validation',entityId:rule.fieldid,action:'update',actorEmployeeId:employeeid,before:{parameter:beforeParameter,deltaRules:beforeDelta},after:{parameter:afterParameter,deltaRules:afterDelta}});
   }
 }

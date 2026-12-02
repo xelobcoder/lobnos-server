@@ -11,6 +11,7 @@ import logger from "../../hooks/logger";
 import ApplicationSettings from "../application/appsettings/appset";
 import { InAppNotificationService } from "../application/in-app-notifications/InAppNotificationService";
 import { NotificationDispatcher } from "../application/notifications/services/NotificationDispatcher";
+import { PrimeEventsSMSDataSource } from "../application/sms/events/PrimeEventsDataSource";
 import { OperationsFailures } from "../operations/types";
 import { ICreateNewPatient } from "../patients/interfaces";
 import { q_filter_patient_using_billingid_query, q_filter_patients, q_patient_data, q_patient_info_pagination, q_patient_update_emmergency_information, q_patient_update_patient_addressing, q_totalpatientcountQuery } from "./queries";
@@ -675,6 +676,13 @@ export default class Registration {
 						})
 						.catch((err) => logger.error('PATIENT_CREATED email notification failed', err));
 				}
+				void new PrimeEventsSMSDataSource(tenantId).patientRegistrationEvent(tenantId, Number(insertId), employeeId)
+					.then((result) => {
+						if (result?.status === false) logger.warn('PATIENT_REGISTRATION_SMS was not queued', { tenantId, patientId: Number(insertId) });
+					})
+					.catch((err) => logger.error('PATIENT_REGISTRATION_SMS queue failed', {
+						tenantId, patientId: Number(insertId), code: err?.code || 'UNKNOWN',
+					}));
 			}
 			else {
 				response.status(400).send({

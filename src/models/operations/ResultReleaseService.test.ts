@@ -96,6 +96,16 @@ describe('result release authorization', () => {
         expect((await workflow(manager)).canRelease).toBe(true);
         await expect(release(manager)).resolves.toMatchObject({released:true});
     });
+    it('allows the Head of Laboratory to approve and release without staff-list membership', async () => {
+        settings.resultReleasePolicy = 'managers_only';
+        settings.requireManagerApprovalBeforeRelease = true;
+        const head = { ...actor, employeeid: 12, role: 'head_of_laboratory' };
+        expect((await workflow(head))).toMatchObject({ canApproveManager: true, canRelease: false });
+        await new ResultReleaseService(actor.tenantId).approveByManager(1, head, 0, 'Head of Laboratory reviewed');
+        expect((await workflow(head)).canRelease).toBe(true);
+        await expect(release(head)).resolves.toMatchObject({ released: true });
+        expect(await fixture.db('lab_result_manager_approval_events').first()).toMatchObject({ employeeid: head.employeeid });
+    });
     it.each(['admin','manager','super-admin'])('allows %s to sign a result they entered while scientist self-release is disabled', async role => {
         settings.allowResultAuthorToRelease = false;
         settings.staffQualifiedToReleaseResult = [];

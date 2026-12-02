@@ -25,8 +25,19 @@ import { recordPortalAudit } from "../../models/patient-portal/PatientPortalAudi
 import AuthenticationRepository from "../../models/settings/users/AuthenticationRepository";
 import { assertCanManageStaffAccount } from '../../models/auth/StaffAccountAuthority';
 import { StaffAccessService } from '../../models/auth/StaffAccessService';
+import { resolveSignInLocation } from '../../models/security/SignInLocation';
 
 const recoveryResponse = "If the account and email address are registered, password recovery instructions will be sent.";
+const requestUserAgent = (req: Pick<Request, 'headers'>, browserInfo?: unknown): string | null => {
+	const browserUserAgent = browserInfo && typeof browserInfo === 'object' && 'userAgent' in browserInfo
+		? browserInfo.userAgent
+		: null;
+	const requestHeader = req.headers?.['user-agent'];
+	const userAgent = typeof browserUserAgent === 'string' && browserUserAgent.trim()
+		? browserUserAgent
+		: Array.isArray(requestHeader) ? requestHeader[0] : requestHeader;
+	return typeof userAgent === 'string' && userAgent.trim() ? userAgent.trim().slice(0, 512) : null;
+};
 
 const getRecoveryAccount = async (req: Request) => {
 	const identifier = String(req.body?.username || req.body?.identifier || "");
@@ -245,7 +256,7 @@ export const changeStaffPasswordHandler = async (req: Request, res: Response) =>
 	}
 };
 
-export const authenticateClinicianPortal = async (req: Request<{}, {}, { username?: string, identifier?: string, password: string }, { tenantId: number }>, res: Response) => {
+export const authenticateClinicianPortal = async (req: Request<{}, {}, { username?: string, identifier?: string, password: string, browserInfo?: unknown }, { tenantId: number }>, res: Response) => {
 	try {
 		const tenantId = parseInt(req.query.tenantId.toString());
 		const { username, identifier, password } = req.body;
@@ -280,6 +291,14 @@ export const authenticateClinicianPortal = async (req: Request<{}, {}, { usernam
 		const token = await new User(null, null, null, null, null).tokenizeData({
 			...user, tid: effectiveTenantId(tenantId), cv: clinicianCredentialVersion(clinician.password), sv: Number(clinician.session_version || 0),
 		}, "12h");
+		await recordPortalAudit(tenantId, {
+			actorType: 'clinician',
+			actorId: clinician.clinicianid,
+			action: 'login.success',
+			ipAddress: req.ip || null,
+			userAgent: requestUserAgent(req, req.body.browserInfo),
+			location: await resolveSignInLocation(req.ip || null),
+		});
 		res.send({ message: "Clinician authenticated", statusCode: 200, status: "success", accessToken: token, token, user: { ...user, tenantId: effectiveTenantId(tenantId) }, tenantId: effectiveTenantId(tenantId) });
 	} catch (err) {
 		if (err instanceof LoginCooldownError) {
@@ -291,7 +310,7 @@ export const authenticateClinicianPortal = async (req: Request<{}, {}, { usernam
 	}
 };
 
-export const authenticatePatientPortal = async (req: Request<{}, {}, { username?: string, identifier?: string, password: string }, { tenantId: number }>, res: Response) => {
+export const authenticatePatientPortal = async (req: Request<{}, {}, { username?: string, identifier?: string, password: string, browserInfo?: unknown }, { tenantId: number }>, res: Response) => {
 	try {
 		const tenantId = parseInt(req.query.tenantId.toString());
 		const { username, identifier, password } = req.body;
@@ -305,8 +324,10 @@ export const authenticatePatientPortal = async (req: Request<{}, {}, { username?
 		// Only activated portal accounts with a patient-chosen (bcrypt) password may sign in.
 		const outcome = await new PatientPortalAccountService(tenantId).authenticate(patientId, password);
 		const ip = req.ip || null;
+		const location = await resolveSignInLocation(ip);
+		const userAgent = requestUserAgent(req, req.body.browserInfo);
 		if (!outcome.ok) {
-			await recordPortalAudit(tenantId, { patientid: patientId, actorType: 'public', action: `login.failed.${String(outcome.reason).toLowerCase()}`, ipAddress: ip });
+			await recordPortalAudit(tenantId, { patientid: patientId, actorType: 'public', action: `login.failed.${String(outcome.reason).toLowerCase()}`, ipAddress: ip, userAgent, location });
 			if (outcome.reason === 'LOCKED') {
 				const retryAfter = outcome.retryAfter || 60;
 				res.setHeader('Retry-After', String(retryAfter));
@@ -333,7 +354,7 @@ export const authenticatePatientPortal = async (req: Request<{}, {}, { username?
 		const token = await new User(null, null, null, null, null).tokenizeData({
 			...user, tid: effectiveTenantId(tenantId), sv: Number(outcome.account.session_version), clientType: 'patient-portal',
 		}, "12h");
-		await recordPortalAudit(tenantId, { patientid: patient.patientid, actorType: 'patient', actorId: patient.patientid, action: 'login.success', ipAddress: ip });
+		await recordPortalAudit(tenantId, { patientid: patient.patientid, actorType: 'patient', actorId: patient.patientid, action: 'login.success', ipAddress: ip, userAgent, location });
 		res.send({ message: "Patient authenticated", statusCode: 200, status: "success", accessToken: token, token, user: { ...user, tenantId: effectiveTenantId(tenantId) }, tenantId: effectiveTenantId(tenantId) });
 	} catch (err) {
 		logger.error(err);
@@ -372,7 +393,11 @@ export const logoutUser = async (req: Request, res: Response) => {
 			}
 			if (portalRole === 'patient' && decoded.patientid) {
 				await new PatientPortalAccountService(tenantId).endSessions(Number(decoded.patientid));
-				await recordPortalAudit(tenantId, { patientid: Number(decoded.patientid), actorType: 'patient', actorId: Number(decoded.patientid), action: 'logout', ipAddress: req.ip || null });
+				await recordPortalAudit(tenantId, {
+					patientid: Number(decoded.patientid), actorType: 'patient', actorId: Number(decoded.patientid),
+					action: 'logout', ipAddress: req.ip || null,
+					userAgent: requestUserAgent(req),
+				});
 			}
             if (portalRole === 'clinician') {
                 const db = await consultationDb(tenantId);

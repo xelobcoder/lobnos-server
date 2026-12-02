@@ -18,7 +18,7 @@ export enum ConstraintType {
 
 
 export interface FieldConstraintEntity {
-     id: number;
+     id?: number;
      testid: number;
      fieldid: number;
      action: ConstraintAction;

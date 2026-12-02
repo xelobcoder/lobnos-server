@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import FieldConstraintsRepository from '../../models/TestCreation/repositories/FieldConstraintsRepository.repo';
 import { customError, responseError } from '../../hooks/helper';
+import { getAuthUser } from '../../middleware/authority';
 
 
 interface IRequest extends Request {
@@ -13,7 +14,7 @@ export const createFieldConstraintsHandler = async (req: IRequest, res: Response
 		const tenantId = parseInt(req.query.tenantId as string, 10);
 		if (!constraints) return customError('Missing required parameters', 400, res);
 		const repository = new FieldConstraintsRepository(tenantId);
-		const result = await repository.create(constraints);
+		const result = await repository.create(constraints, getAuthUser(req)?.employeeid);
 		res.status(201).json({ status: true, data: result });
 	} catch (error) {
 		return responseError(res);
@@ -64,7 +65,7 @@ export const updateFieldConstraintHandler = async (req: IRequest, res: Response)
 		if (!id || !updates) return customError('Missing required parameters', 400, res);
 
 		const repository = new FieldConstraintsRepository(tenantId);
-		const success = await repository.update(Number(id), updates);
+		const success = await repository.update(Number(id), updates, getAuthUser(req)?.employeeid);
 
 		return res.json({ success });
 	} catch (error) {
@@ -76,14 +77,14 @@ export const updateFieldConstraintHandler = async (req: IRequest, res: Response)
 export const deleteFieldConstraintHandler = async (req: IRequest, res: Response) => {
 	try {
 		const { id } = req.params;
-		const tenantId = req.tenantId;
+		const tenantId = parseInt(req.query.tenantId as string, 10);
 
 		if (!tenantId || !id) {
 			return customError('Missing required parameters', 400, res);
 		}
 
 		const repository = new FieldConstraintsRepository(tenantId);
-		const success = await repository.delete(Number(id));
+		const success = await repository.delete(Number(id), getAuthUser(req)?.employeeid);
 
 		return res.json({ success });
 	} catch (error) {
@@ -95,11 +96,11 @@ export const deleteFieldConstraintHandler = async (req: IRequest, res: Response)
 export const deleteFieldConstraintsByFieldIdHandler = async (req: IRequest, res: Response) => {
 	try {
 		const { fieldId } = req.params;
-		const tenantId = req.tenantId;
+		const tenantId = parseInt(req.query.tenantId as string, 10);
 
 		if (!tenantId || !fieldId) return customError('Missing required parameters', 400, res);
 		const repository = new FieldConstraintsRepository(tenantId);
-		const success = await repository.deleteByFieldId(Number(fieldId));
+		const success = await repository.deleteByFieldId(Number(fieldId), getAuthUser(req)?.employeeid);
 
 		return res.json({ success });
 	} catch (error) {

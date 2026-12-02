@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { AddressInfo } from 'node:net';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ initSession: vi.fn() }));
+const mocks = vi.hoisted(() => ({ initSession: vi.fn(), resolveLocation: vi.fn() }));
 vi.mock('../../database/KnexConnections', () => ({ default: vi.fn(async () => ({})) }));
 vi.mock('../../hooks/helper', () => ({ customError: vi.fn() }));
 vi.mock('../../middleware/validateTenancy', () => ({
@@ -17,6 +17,9 @@ vi.mock('../../models/application/appsettings/result-settings/resultSettings', (
 vi.mock('../../models/security/errors/SecurityErrors', () => ({ SessionCreationError: class extends Error {} }));
 vi.mock('../../models/security/services/ApplicationLoginLoggging.services', () => ({
   ApplicationLoginLoggingService: class { initUserLoginSession = mocks.initSession; },
+}));
+vi.mock('../../models/security/SignInLocation', () => ({
+  resolveSignInLocation: mocks.resolveLocation,
 }));
 vi.mock('../../hooks/configuration', () => ({ effectiveTenantId: (id: number) => id }));
 vi.mock('../../models/settings/companyProfile', () => ({ getAllCompanyProfiles: vi.fn() }));
@@ -83,9 +86,18 @@ describe('Device Manager login token expiry', () => {
   });
 
   it('leaves the standard login response unchanged', async () => {
-    const res = await login({ username: 'S7', password: 'pw' });
+    mocks.resolveLocation.mockResolvedValue({
+      city: 'Accra', region: 'Greater Accra', country: 'Ghana', countryCode: 'GH', accuracyRadiusKm: 40,
+    });
+    const browserUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0';
+    const res = await login({ username: 'S7', password: 'pw', browserInfo: { userAgent: browserUserAgent } });
     expect(res.status).toBe(200);
     expect(res.body.clientType).toBe('standard');
     expect(res.body).not.toHaveProperty('accessTokenExpiresAt');
+    expect(mocks.initSession).toHaveBeenCalledWith(expect.objectContaining({
+      ip: expect.any(String),
+      userAgent: browserUserAgent,
+      location: expect.objectContaining({ city: 'Accra', country: 'Ghana' }),
+    }), null, 'standard', undefined);
   });
 });

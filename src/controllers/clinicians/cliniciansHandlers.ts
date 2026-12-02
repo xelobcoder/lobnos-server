@@ -8,6 +8,8 @@ import ClinicianClass from "../../models/clincians/clinicianClass";
 import { PrimeLimsTableclinicianbasicinfo } from "../../interfaces/database";
 import KnexConnection from "../../database/KnexConnections";
 import { decrypt_value } from "../../utils/encryptionModels";
+import { getAuthUser } from "../../middleware/authority";
+import { PrimeEventsSMSDataSource } from "../../models/application/sms/events/PrimeEventsDataSource";
 
 function decryptResultValue(value: string | null | undefined): string | null {
 	if (!value) return value || null;
@@ -163,11 +165,24 @@ export async function deleteCliniciansHandler(request: Request<{}, {}, { id: str
 
 export async function postCliniciansHandler(req: Request, res: Response): Promise<void> {
 	try {
+		const tenantId = Number(req.query.tenantId);
 		const outcome = await new ClinicianClass().postClinicianBasicInfo({ ...req.body, tenantId: req.query.tenantId });
 		if (typeof outcome !== "number" || typeof outcome === "string") {
 			return customError(outcome, 404, res);
 		}
 		res.send({ message: "clinician added successfully", statusCode: 200, status: "success" });
+		const employeeId = getAuthUser(req)?.employeeid;
+		if (employeeId) {
+			void new PrimeEventsSMSDataSource(tenantId).clinicianRegistrationEvent(tenantId, outcome, employeeId)
+				.then((result) => {
+					if (result?.status === false) logger.warn('CLINICIAN_REGISTRATION_SMS was not queued', { tenantId, clinicianId: outcome });
+				})
+				.catch((err) => logger.error('CLINICIAN_REGISTRATION_SMS queue failed', {
+					tenantId, clinicianId: outcome, code: err?.code || 'UNKNOWN',
+				}));
+		} else {
+			logger.error('CLINICIAN_REGISTRATION_SMS queue skipped because the authenticated employee is missing', { tenantId, clinicianId: outcome });
+		}
 	} catch (err) {
 		customError("Something wrong ocured", 500, res);
 	}

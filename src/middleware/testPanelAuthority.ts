@@ -58,6 +58,14 @@ export async function canManageTestPanels(actor: AuthUser): Promise<boolean> {
      return !!staff && hasTestPanelPermission(staff.role, staff.permissions);
 }
 
+export function requiresTestPanelConfigurationApproval(role: unknown): boolean {
+     return !roleAllowed(role, ["admin", "manager", "head_of_laboratory"]);
+}
+
+export async function canApproveTestPanelConfigurations(actor: AuthUser): Promise<boolean> {
+     return !requiresTestPanelConfigurationApproval(actor.role) && await canManageTestPanels(actor);
+}
+
 export async function canViewTestPanels(actor: AuthUser): Promise<boolean> {
      if (roleAllowed(actor.role, ["admin"])) return true;
      const staff = await getCurrentStaff(actor);
@@ -137,6 +145,29 @@ export async function requireTestPanelManagement(req: Request, res: Response, ne
           return res
                .status(500)
                .json({ status: "error", message: "Unable to verify test-panel permissions", statusCode: 500 });
+     }
+}
+
+export async function requireTestPanelApproval(req: Request, res: Response, next: NextFunction) {
+     const actor = getAuthUser(req);
+     if (!actor) return res.status(401).json({ status: "error", message: "Authentication required", statusCode: 401 });
+     if (!requireFacilityContext(req, res, actor)) return;
+     try {
+          if (!(await canApproveTestPanelConfigurations(actor))) {
+               return res.status(403).json({
+                    status: "error",
+                    message: "Test-panel approval permission is required",
+                    statusCode: 403,
+               });
+          }
+          return next();
+     } catch (error) {
+          console.error("Unable to verify test-panel approval permission:", error);
+          return res.status(500).json({
+               status: "error",
+               message: "Unable to verify test-panel approval permission",
+               statusCode: 500,
+          });
      }
 }
 

@@ -54,6 +54,8 @@ import { ensureManualParameterRerunSchema } from "../models/operations/ManualPar
 import { ensureParameterDefinitionSchema } from "../models/TestCreation/parameterSchema";
 import { up as bootstrapResultSaveSchema } from "../cron/command-line-tool-database/migrations/20261103_result_save_identity";
 import { up as bootstrapAnalyzerResultTransmissions } from "../cron/command-line-tool-database/migrations/20261201_analyzer_result_transmissions";
+import { up as bootstrapTestPanelConfigurationAudit } from "../cron/command-line-tool-database/migrations/20261203_test_panel_configuration_audit";
+import { up as bootstrapTestPanelConfigurationApproval } from "../cron/command-line-tool-database/migrations/20261204_test_panel_configuration_approval";
 import { up as bootstrapPharmacyReturnValue } from "../cron/command-line-tool-database/migrations/20261107_pharmacy_return_value";
 import { bootstrapAppointmentTables } from "../models/appointments/AppointmentBootstrapper";
 import { bootstrapDefaultBranch } from "../models/application/branches/BranchBootstrapper";
@@ -137,6 +139,8 @@ export async function bootstrapTenants(): Promise<{ readyTenants: number[]; acco
                try {
                     await bootstrapInstrumentMaintenance(tenant.tenantId);
                     await bootstrapAnalyzerResultTransmissions(await KnexConnection(tenant.tenantId));
+                    await bootstrapTestPanelConfigurationAudit(await KnexConnection(tenant.tenantId));
+                    await bootstrapTestPanelConfigurationApproval(await KnexConnection(tenant.tenantId));
                } catch (error: any) {
                     logger.error(`[Bootstrap] Tenant ${tenant.tenantId} (${tenant.facilityCode}) maintenance schema upgrade failed for database ${tenant.databaseName}: ${error?.message || error}`);
                     throw error;
@@ -201,6 +205,8 @@ export async function runApplicationBootstrappers(
      await bootstrapAnalyzerResultTransmissions(await KnexConnection(tenantId));
      await ensureManualParameterRerunSchema(await KnexConnection(tenantId));
      await ensureParameterDefinitionSchema(await KnexConnection(tenantId));
+     await bootstrapTestPanelConfigurationAudit(await KnexConnection(tenantId));
+     await bootstrapTestPanelConfigurationApproval(await KnexConnection(tenantId));
      await bootstrapOperationsWorkflow(tenantId);
      await bootstrapOperationalControls(tenantId);
      await consultationDb(tenantId);

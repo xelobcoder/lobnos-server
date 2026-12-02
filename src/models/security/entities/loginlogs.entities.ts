@@ -1,3 +1,5 @@
+import type { SignInLocation } from '../SignInLocation';
+
 export interface BrowserInformation {
      userAgent?: string;
      browser?: string;
@@ -5,6 +7,8 @@ export interface BrowserInformation {
      operatingSystem?: string;
      device?: string;
      ipAddress?: string;
+     ip?: string | null;
+     location?: SignInLocation | null;
 }
 
 

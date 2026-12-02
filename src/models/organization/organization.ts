@@ -133,7 +133,7 @@ class Organization {
 		return rowAffected(deleted);
 	}
 
-	async createAorganization(tenantId: number, body: OrganizationRequestBody): Promise<boolean | string> {
+	async createAorganization(tenantId: number, body: OrganizationRequestBody): Promise<number | string> {
 		const { name, location, street, mobile, address, website, email, gpsMapping, region, type } = body;
 		const has_organization = await this.hasOrganization(tenantId, name);
 		if (has_organization) return OperationsStatus.exist;
@@ -157,12 +157,12 @@ class Organization {
 				type: type || null
 			});
 
-			const insertId = typeof result === "number" && result > 0;
+			const insertId = Number(result);
 
-			if (insertId) {
-				await applyOrganizationAfterInsert(trx, Number(result));
+			if (Number.isSafeInteger(insertId) && insertId > 0) {
+				await applyOrganizationAfterInsert(trx, insertId);
 				const referralRepo = new ReferralCodingRepo(tenantId);
-				await referralRepo.create({ entity_id: result, entity_type: 'organization', code: 0 }, trx);
+				await referralRepo.create({ entity_id: insertId, entity_type: 'organization', code: 0 }, trx);
 				await trx.commit();
 				return insertId;
 			} else {

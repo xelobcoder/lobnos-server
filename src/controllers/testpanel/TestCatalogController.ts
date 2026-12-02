@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { customError, responseError } from '../../hooks/helper';
 import logger from '../../hooks/logger';
+import { getAuthUser } from '../../middleware/authority';
 import { TestCatalogManagement, TestCatalogOperationError } from '../../testpanel/application/TestCatalogManagement';
 
 export class TestCatalogController {
@@ -16,7 +17,7 @@ export class TestCatalogController {
                     return customError('testid and boolean requiresQc are required', 400, res);
                }
 
-               const result = await this.management.updateQcRequirement(tenantId, testId, Boolean(rawRequirement));
+               const result = await this.management.updateQcRequirement(tenantId, testId, Boolean(rawRequirement), getAuthUser(req)?.employeeid);
                if (result === 'not-found') return customError('Test panel not found', 404, res);
                res.send({ status: 'success', testid: testId, requiresQc: Boolean(rawRequirement) });
           } catch (error) {
@@ -28,7 +29,7 @@ export class TestCatalogController {
           try {
                const tenantId = parseInt(req.query.tenantId.toString(), 10);
                const body = req.body as { tests?: { testid: number; price: number; cost: number }[] };
-               const result = await this.management.updateBulkPricing(tenantId, body.tests || []);
+               const result = await this.management.updateBulkPricing(tenantId, body.tests || [], getAuthUser(req)?.employeeid);
                if (result === 'empty') return customError('Tests array is required and must not be empty', 400, res);
                if (result === 'invalid') return customError('Each test must have testid, price, and cost', 400, res);
                res.send({ message: 'Test pricing updated successfully', statusCode: 200, status: 'success' });
@@ -45,7 +46,7 @@ export class TestCatalogController {
                     return customError('invalid request body provided', 404, res);
                }
 
-               const result = await this.management.renameTest(parseInt(req.query.tenantId.toString(), 10), testid, name);
+               const result = await this.management.renameTest(parseInt(req.query.tenantId.toString(), 10), testid, name, getAuthUser(req)?.employeeid);
                res.send({ status: result === 'updated' ? 'success' : 'failed' });
           } catch (error) {
                responseError(res, error);

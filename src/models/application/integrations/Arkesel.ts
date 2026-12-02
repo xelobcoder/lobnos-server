@@ -25,6 +25,53 @@ interface PhoneValidationResult {
     error?: string;
 }
 
+function safeValidationMessage(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const message = value.trim();
+    return message.length <= 160 && /^The [a-z][a-z _-]* (?:field )?(?:is required|is invalid|must be [a-z _-]+)\.?$/i.test(message)
+        ? message
+        : undefined;
+}
+
+const SMS_ENDPOINTS = new Set(['/api/v2/sms/send', '/api/v2/sms/template/send']);
+const PROVIDER_ERROR_MESSAGES: Record<number, string> = {
+    401: 'Arkesel credentials were rejected',
+    402: 'Arkesel balance is insufficient',
+    403: 'Arkesel gateway is inactive',
+    422: 'Arkesel rejected the message fields',
+    429: 'Arkesel rate limit reached; try later',
+};
+
+function logSmsProviderResponse(endpoint: string, httpStatus: number | null, result?: any, fallbackMessage?: string): void {
+    if (!SMS_ENDPOINTS.has(endpoint)) return;
+    const code = Number(result?.code) || httpStatus || 0;
+    const status = result?.status === 'success' || result?.status === 'error' ? result.status : 'unknown';
+    const message = fallbackMessage || safeValidationMessage(result?.message)
+        || PROVIDER_ERROR_MESSAGES[code]
+        || (status === 'success' ? 'Arkesel accepted the SMS request' : 'Arkesel response received');
+    const data = result?.data;
+    const rows = Array.isArray(data) ? data : data && typeof data === 'object' ? [data] : [];
+    const relevantFields = new Set(['id', 'recipient', 'status', 'message_id', 'messageId', 'sms_id', 'smsId']);
+    const providerDataFields = [...new Set(rows.flatMap(row => row && typeof row === 'object'
+        ? Object.keys(row).filter(field => relevantFields.has(field))
+        : []))].sort();
+    const providerDataIdTypes = [...new Set(rows
+        .filter(row => row && typeof row === 'object' && 'id' in row)
+        .map(row => typeof row.id))].sort();
+
+    console.log('[Arkesel] SMS provider response', {
+        endpoint,
+        httpStatus,
+        providerStatus: status,
+        providerCode: code,
+        providerMessage: message,
+        providerDataType: Array.isArray(data) ? 'array' : data === null ? 'null' : typeof data,
+        providerDataCount: Array.isArray(data) ? data.length : null,
+        providerDataFields,
+        providerDataIdTypes,
+    });
+}
+
 export class SmsService {
     private resolvedProvider?: SmsProviderConfiguration;
     constructor(private tenantId: number, private readonly configuredProvider?: SmsProviderConfiguration) { }
@@ -60,18 +107,22 @@ export class SmsService {
 
 
             let result: any;
-            try { result = await response.json(); } catch { return {status:'error',code:response.status || 500,uncertain:true,message:'Provider returned an unreadable response; check acceptance before retrying'}; }
+            try { result = await response.json(); } catch {
+                logSmsProviderResponse(endpoint, response.status, undefined, 'Provider returned an unreadable response');
+                return {status:'error',code:response.status || 500,uncertain:true,message:'Provider returned an unreadable response; check acceptance before retrying'};
+            }
+            logSmsProviderResponse(endpoint, response.status, result);
             if (!response.ok || result?.status === 'error') {
                 const code = Number(result?.code) || response.status;
-                const descriptions: Record<number,string> = {401:'Arkesel credentials were rejected',402:'Arkesel balance is insufficient',403:'Arkesel gateway is inactive',422:'Arkesel rejected the message fields',429:'Arkesel rate limit reached; try later'};
                 const missingContactGroup = endpoint === '/api/v2/contacts' && response.status === 422 && /^the group name provided does not exist!?$/i.test(String(result?.message || '').trim());
-                return {status:'error',code,...(missingContactGroup?{reason:'CONTACT_GROUP_NOT_FOUND' as const}:{}),uncertain:code >= 500 || code === 408,message:missingContactGroup ? 'Arkesel could not find this contact group for the configured API account. Check the group and account with Arkesel before retrying.' : descriptions[code] || 'Arkesel could not confirm this request'};
+                return {status:'error',code,...(missingContactGroup?{reason:'CONTACT_GROUP_NOT_FOUND' as const}:{}),uncertain:code >= 500 || code === 408,message:missingContactGroup ? 'Arkesel could not find this contact group for the configured API account. Check the group and account with Arkesel before retrying.' : code === 422 ? safeValidationMessage(result?.message) || PROVIDER_ERROR_MESSAGES[code] : PROVIDER_ERROR_MESSAGES[code] || 'Arkesel could not confirm this request'};
             }
             if (!result || typeof result !== 'object') return {status:'error',code:500,uncertain:true,message:'Invalid provider response'};
 
             return result;
         } catch (error) {
             // A timeout or unreadable response does not establish rejection.
+            logSmsProviderResponse(endpoint, null, undefined, 'No HTTP response was received; provider acceptance is unknown');
             return {
                 status: 'error',
                 code: 500,
@@ -97,13 +148,13 @@ export class SmsService {
         if (/^[1-9]\d{10,14}$/.test(digits) && !digits.startsWith('233')) return {isValid:true,formattedNumber:digits,error:undefined};
         let formattedNumber: string | null = null
         if (digits.length === 9) {
-            formattedNumber = '0' + digits
+            formattedNumber = '233' + digits
         } else if (digits.startsWith('233') && digits.length === 12) {
-            formattedNumber = '0' + digits.slice(3)
+            formattedNumber = digits
         } else if (digits.length === 10) {
-            formattedNumber = digits.startsWith('0') ? digits : '0' + digits
+            formattedNumber = digits.startsWith('0') ? '233' + digits.slice(1) : null
         }
-        if (!formattedNumber || !/^0\d{9}$/.test(formattedNumber)) {
+        if (!formattedNumber || !/^233\d{9}$/.test(formattedNumber)) {
             return {
                 isValid: false,
                 formattedNumber: null,

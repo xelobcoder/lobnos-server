@@ -38,7 +38,8 @@ export class ResultApprovalService {
      constructor(private tenantId: number) { }
      async approve(ascensionid: number, employeeid: number, branchid?: number | null, expectedRevision?: number, deltaAcknowledgementReason?: string, actorRole?: string): Promise<boolean | string> {
           const entrySettings = await ResultSettings.getResultEntrySettings(this.tenantId);
-          const canValidate = await ResultSettings.canStaffApproveResult(this.tenantId, employeeid);
+          const canValidate = normalizeRole(actorRole) === 'headoflaboratory' ||
+               await ResultSettings.canStaffApproveResult(this.tenantId, employeeid);
           const isSonographer = normalizeRole(actorRole) === 'sonographer';
           if (!canValidate && !isSonographer) return OperationsFailures.dontHaveAccessPermission;
           const db = await KnexConnection(this.tenantId);

@@ -41,7 +41,7 @@ describe('TestCatalogController', () => {
           const { controller: handler, repository, cache } = controller();
           const res = response();
           await handler.updateQcRequirement(request({ testid: 5, requiresQc: true }), res);
-          expect(repository.updateQcRequirement).toHaveBeenCalledWith(8, 5, true);
+          expect(repository.updateQcRequirement).toHaveBeenCalledWith(8, 5, true, undefined);
           expect(cache.invalidate).toHaveBeenCalledWith(8);
           expect(res.send).toHaveBeenCalledWith({ status: 'success', testid: 5, requiresQc: true });
 
@@ -53,7 +53,7 @@ describe('TestCatalogController', () => {
           const { controller: handler, repository } = controller();
           const res = response();
           await handler.updateBulkPricing(request({ tests: [{ testid: 5, price: 20, cost: 8 }] }), res);
-          expect(repository.updateBulkPricing).toHaveBeenCalledWith(8, [{ testid: 5, price: 20, cost: 8 }]);
+          expect(repository.updateBulkPricing).toHaveBeenCalledWith(8, [{ testid: 5, price: 20, cost: 8 }], undefined);
           expect(res.send).toHaveBeenCalledWith({
                message: 'Test pricing updated successfully', statusCode: 200, status: 'success',
           });
@@ -69,7 +69,7 @@ describe('TestCatalogController', () => {
           vi.mocked(repository.renameTest).mockResolvedValue(true);
           const res = response();
           await handler.renameTest(request({ testid: 5, name: 'New name' }), res);
-          expect(repository.renameTest).toHaveBeenCalledWith(8, 5, 'New name');
+          expect(repository.renameTest).toHaveBeenCalledWith(8, 5, 'New name', undefined);
           expect(res.send).toHaveBeenCalledWith({ status: 'success' });
      });
 });

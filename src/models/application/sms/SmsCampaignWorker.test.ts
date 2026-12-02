@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks=vi.hoisted(()=>({connect:vi.fn(),report:vi.fn(),reports:vi.fn(),config:vi.fn(),send:vi.fn(),template:vi.fn()}));
 vi.mock('../../../database/KnexConnections',()=>({default:mocks.connect}));
 vi.mock('../integrations/Arkesel',()=>({SmsService:class{getMessageReport=mocks.report;getMessageReports=mocks.reports;getConfiguration=mocks.config;sendSms=mocks.send;sendTemplateSms=mocks.template;}}));
 vi.mock('./SmsActivation',()=>({isSmsActive:vi.fn(async()=>true)}));
-import {claimSmsDispatch,processSmsDispatch,recordSmsDelivery,reconcileSmsMessages} from './SmsCampaignWorker';
+import {claimSmsDispatch,deliveryCallbackUrl,processSmsDispatch,recordSmsDelivery,reconcileSmsMessages} from './SmsCampaignWorker';
 import {memorySmsDb} from './testing/MemorySmsDb';
 import { MANUAL_APPOINTMENT_SMS } from '../../appointments/AppointmentSmsContact';
 const token='a'.repeat(64),now=new Date('2026-10-28T10:00:00Z');
@@ -12,6 +12,21 @@ function harness(extra:any={}){
   primesmsjobrecipients:[{recid:1,jobid:1,refid:1,phonee164:'0241234567',personalizedbody:'Reminder',deliverystatus:'queued'}],sms_delivery_receipts:[]});
  mocks.connect.mockResolvedValue(db);return db;
 }
+describe('SMS delivery callback URL selection',()=>{
+ afterEach(()=>vi.unstubAllEnvs());
+ it('omits callbacks outside production',()=>{
+  vi.stubEnv('NODE_ENV','development');vi.stubEnv('SMS_CALLBACK_BASE_URL','https://sms.example.com');
+  expect(deliveryCallbackUrl(1,2,token)).toBeUndefined();
+ });
+ it('uses the public configured callback in production',()=>{
+  vi.stubEnv('NODE_ENV','production');vi.stubEnv('SMS_CALLBACK_BASE_URL','https://sms.example.com/base?tenantId=1');
+  expect(deliveryCallbackUrl(1,2,token)).toBe(`https://sms.example.com/api/v1/sms-delivery/1/2/${token}`);
+ });
+ it('omits localhost callbacks even if production is misconfigured',()=>{
+  vi.stubEnv('NODE_ENV','production');vi.stubEnv('SMS_CALLBACK_BASE_URL','https://localhost:5000');
+  expect(deliveryCallbackUrl(1,2,token)).toBeUndefined();
+ });
+});
 describe('durable SMS campaign processing',()=>{
  it('fails an appointment reminder when the saved destination changed before dispatch',async()=>{
   const db = harness();
@@ -31,6 +46,15 @@ describe('durable SMS campaign processing',()=>{
   await processSmsDispatch(7,db,dispatch,send);expect(send).toHaveBeenCalledOnce();expect(db.snapshot().primesmsjobrecipients[0].deliverystatus).toBe('submitted');
   expect(await recordSmsDelivery(7,1,token,'provider-1','DELIVERED')).toBe(true);expect(db.snapshot().primesmsjobrecipients[0].deliverystatus).toBe('delivered');
   await recordSmsDelivery(7,1,token,'provider-1','SUBMITTED');expect(db.snapshot().primesmsjobrecipients[0].deliverystatus).toBe('delivered');
+ });
+ it.each([
+  {message_id:'message-alias-1'},
+  {sms_id:'message-alias-2'},
+  {id:'message-object-1'},
+ ])('maps a provider message ID from a single-object acknowledgement',async data=>{
+  const db=harness(),dispatch=await claimSmsDispatch(db);mocks.send.mockResolvedValue({status:'success',data});
+  await processSmsDispatch(7,db,dispatch);
+  expect(db.snapshot().primesmsjobrecipients[0]).toMatchObject({deliverystatus:'submitted',messageid:Object.values(data)[0]});
  });
  it('does not automatically resend an expired submission claim',async()=>{
   const db=harness({state:'processing',lease_until:new Date(0)});await db('primesmsjobrecipients').where({recid:1}).update({deliverystatus:'submitting'});

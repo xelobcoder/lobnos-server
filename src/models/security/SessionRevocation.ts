@@ -75,6 +75,12 @@ export class SessionRevocation {
                .orderBy('ll.keyid', 'desc').limit(count).offset((page - 1) * count);
           if (employeeid) query.where('ll.employeeid', employeeid);
           const rows = await query;
-          return rows.map((row: any) => ({ ...row, isActive: Number(row.isActive) === 1 }));
+          return rows.map((row: any) => ({
+               ...row,
+               browserInformation: typeof row.browserInformation === 'string'
+                    ? JSON.parse(row.browserInformation)
+                    : row.browserInformation,
+               isActive: Number(row.isActive) === 1,
+          }));
      }
 }

@@ -3,6 +3,7 @@ import KnexConnection from '../../database/KnexConnections';
 import {systemConfigConnection} from '../../database/connection';
 import {testPanelCache} from '../../services/cache/testPanelCache';
 import {getReportValidation,putReportValidation} from './reportValidationHandlers';
+import { getTestPanelConfigurationProposals, decideTestPanelConfigurationProposal } from './configurationApprovalHandlers';
 import {listUnits,addUnit} from '../../models/TestCreation/UnitCatalogue';
 import {masterCatalogContext} from '../../models/system-admin/MasterCatalogContext';
 import express, { Request, Response } from "express";
@@ -23,6 +24,7 @@ import {
 	putTestPanelUpdate,
 	deleteTestPanel,
 	getTestPanelCreationRule,
+	getTestPanelConfigurationAudit,
 	getTestPanelData,
 	getTestSetupLiterature,
 	putTestSetupLiterature,
@@ -34,7 +36,7 @@ import { TestCatalogManagement } from '../../testpanel/application/TestCatalogMa
 import { TestPanelRepository } from '../../testpanel/TestPanelRepository';
 import { getCalculationFormulas, putCalculationFormula, previewCalculationFormula } from './CalculationFormulaController';
 import { getAuthUser, requireOwnerRole } from '../../middleware/authority';
-import { canDelegateTestPanelAccess, canManageTestPanelPricing, canManageTestPanels, canViewTestPanels, requireSuperAdminTestPanelDeletion, requireTestPanelDelegation, requireTestPanelManagement, requireTestPanelPricingAccess, requireTestPanelView } from '../../middleware/testPanelAuthority';
+import { canDelegateTestPanelAccess, canManageTestPanelPricing, canManageTestPanels, canViewTestPanels, requireSuperAdminTestPanelDeletion, requireTestPanelApproval, requireTestPanelDelegation, requireTestPanelManagement, requireTestPanelPricingAccess, requireTestPanelView } from '../../middleware/testPanelAuthority';
 import { testpanel } from "../../testpanel/testpanelList";
 import { createFieldConstraintsHandler, getFieldConstraintsByFieldIdHandler, getFieldConstraintsByTestIdHandler, updateFieldConstraintHandler, deleteFieldConstraintHandler, deleteFieldConstraintsByFieldIdHandler } from "../testcreation/fieldConstraintsHandlers";
 import { getTestReportSettingsHandler, putTestReportSettingsHandler, deleteTestReportSettingsHandler } from "./testReportSettingsHandlers";
@@ -56,6 +58,8 @@ router.post('/api/v1/testpanel/master-lookups/:kind',requireTestPanelManagement,
 
 router.get('/api/v1/testpanel/:testid/validation-rules',requireTestPanelManagement,getReportValidation);
 router.put('/api/v1/testpanel/:testid/validation-rules',requireTestPanelManagement,putReportValidation);
+router.get('/api/v1/testpanel/configuration-proposals',requireTestPanelApproval,handleOverLoad(getTestPanelConfigurationProposals));
+router.post('/api/v1/testpanel/configuration-proposals/:proposalId/decision',requireTestPanelApproval,handleOverLoad(decideTestPanelConfigurationProposal));
 
 router.get('/api/v1/testpanel/my-access', async (req, res) => {
     const actor = getAuthUser(req);
@@ -109,6 +113,7 @@ router.post('/api/v1/testpanel/calculations/preview', requireTestPanelManagement
 router.delete("/api/v1/testpanel/list", requireSuperAdminTestPanelDeletion, handleOverLoad(deleteTestPanel));
 router.get("/api/v1/testpanel/list/customtestrule", getTestPanelCreationRule);
 router.get("/api/v1/testpanel/test/creation-rules", getTestPanelCreationRule);
+router.get("/api/v1/testpanel/configuration-audit", requireTestPanelView, handleOverLoad(getTestPanelConfigurationAudit));
 router.get("/api/v1/", getTestPanelData);
 router.put("/api/v1/testpanel/list/createcustom", requireTestPanelManagement, handleOverLoad(testCatalogController.renameTest));
 router.get("/api/v1/testpanel/list/bulk/billing", testpanel.getPanelBulKLessInformation);

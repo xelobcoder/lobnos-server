@@ -209,6 +209,7 @@ export class SubmitCustomerBilling {
             let billingID = 0;
             let finalBillingIdForEvent = 0;
             let shouldTriggerCommission = false;
+            let hasRecordedPayments = false;
             let cashierCode: string | undefined;
             let lockedSourceBill: any = null;
 
@@ -636,6 +637,7 @@ export class SubmitCustomerBilling {
                             "credit"
                         );
                     }
+                    hasRecordedPayments = true;
                 }
 
                 shouldTriggerCommission = [1, 2, 3, 4, 6].includes(Number(billingSource));
@@ -668,6 +670,23 @@ export class SubmitCustomerBilling {
             const notificationBillingId = finalBillingIdForEvent || billingID;
             NotificationDispatcher.dispatch(tenantId, 'BILLING_CREATED', { billingId: notificationBillingId }, parsedEmployeeId)
                 .catch((err) => logger.error('BILLING_CREATED in-app notification failed', err));
+
+            const smsEvents = new PrimeEventsSMSDataSource(this.tenantId);
+            const queueSmsEvent = (eventCode: string, dispatch: Promise<{ status: boolean | string } | undefined>) => {
+                void dispatch.then((result) => {
+                    if (result?.status === false) logger.warn(`${eventCode} was not queued`, { tenantId: this.tenantId, billingId: notificationBillingId });
+                }).catch((err) => logger.error(`${eventCode} queue failed`, {
+                    tenantId: this.tenantId,
+                    billingId: notificationBillingId,
+                    code: err?.code || 'UNKNOWN',
+                }));
+            };
+            if (!hasRelatedBilling && !isAdjustment) {
+                queueSmsEvent('PATIENT_BILLING_SMS', smsEvents.patientTransactionEventData(this.tenantId, notificationBillingId, parsedEmployeeId));
+            }
+            if (hasRecordedPayments) {
+                queueSmsEvent('PAYMENT_CONFIRMATION_SMS', smsEvents.paymentConfirmationEvent(this.tenantId, notificationBillingId, parsedEmployeeId));
+            }
 
             return { status: true, message: "Order submitted successfully", billingid: billingID, ...(cashierCode ? {cashierCode} : {}) };
         } catch (error: any) {

@@ -8,6 +8,9 @@ import { HTTPSTATUSERRORS } from "../../Errors/HTTPErrors";
 import { customError, responseError } from "../../hooks/helper";
 import { Request, Response } from "express";
 import { CreationRule } from "../../models/creator/creator-types";
+import { getAuthUser } from "../../middleware/authority";
+import logger from "../../hooks/logger";
+import { PrimeEventsSMSDataSource } from "../../models/application/sms/events/PrimeEventsDataSource";
 
 
 
@@ -109,13 +112,25 @@ export const getOrganizationImage = async (request: Request<{}, {}, {}, { tenant
 export const createAOrganization = async (request: Request<{}, {}, {}, { tenantId: string }>, response: Response) => {
 	try {
 		const tenantIdP = parseInt(request.query.tenantId.toString())
-		const isCreatedSuccess = await new Organization(null)
+		const organizationId = await new Organization(null)
 			.createAorganization(tenantIdP, request.body as OrganizationRequestBody);
-		if (isCreatedSuccess === OperationsStatus.exist) {
+		if (organizationId === OperationsStatus.exist) {
 			return response.send({ message: OperationsStatus.exist, status: 'exist' })
 		}
-		if (isCreatedSuccess !== true) return response.status(400).json({status: false, message: String(isCreatedSuccess || 'Unable to create organization')});
+		if (typeof organizationId !== 'number' || organizationId <= 0) return response.status(400).json({status: false, message: String(organizationId || 'Unable to create organization')});
 		response.status(201).json({ message: 'Organization created successfully', status: 'created' });
+		const employeeId = getAuthUser(request)?.employeeid;
+		if (employeeId) {
+			void new PrimeEventsSMSDataSource(tenantIdP).organizationRegistrationEvent(tenantIdP, organizationId, employeeId)
+				.then((result) => {
+					if (result?.status === false) logger.warn('ORGANIZATION_REGISTRATION_SMS was not queued', { tenantId: tenantIdP, organizationId });
+				})
+				.catch((err) => logger.error('ORGANIZATION_REGISTRATION_SMS queue failed', {
+					tenantId: tenantIdP, organizationId, code: err?.code || 'UNKNOWN',
+				}));
+		} else {
+			logger.error('ORGANIZATION_REGISTRATION_SMS queue skipped because the authenticated employee is missing', { tenantId: tenantIdP, organizationId });
+		}
 	} catch (error) {
 		if (error instanceof OrganizationIdentityConflict) return response.status(409).json({status: false, message: error.message, field: error.field});
 		console.log(error)

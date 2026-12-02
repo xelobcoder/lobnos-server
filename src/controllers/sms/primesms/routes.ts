@@ -25,6 +25,7 @@ import { PrimeSmsCategoryMappingsRepo } from '../../../models/application/sms/re
 import { PrimeSmsPlaceholderRulesRepo } from '../../../models/application/sms/repositories/PrimeSmsPlaceholderRulesRepo';
 import { PrimeSmsEventsRepo } from '../../../models/application/sms/repositories/PrimeSmsEventsRepo';
 import { PrimeSmsEventTemplatesRepo } from '../../../models/application/sms/repositories/PrimeSmsEventTemplatesRepo';
+import { smsHolidayController } from './SmsHolidayController';
 
 
 const buildControllers = (tenantId: number) => ({
@@ -54,6 +55,15 @@ const tenantHandler = <K extends keyof SmsControllers>(controller: K, method: ke
 	};
 
 const router = Router();
+router.get('/api/v1/prime/sms-holidays', handleOverLoad((req, res) => smsHolidayController.list(req, res)));
+router.post('/api/v1/prime/sms-holidays', handleOverLoad((req, res) => smsHolidayController.create(req, res)));
+router.get('/api/v1/prime/sms-holidays/:id', handleOverLoad((req, res) => smsHolidayController.get(req, res)));
+router.put('/api/v1/prime/sms-holidays/:id', handleOverLoad((req, res) => smsHolidayController.update(req, res)));
+router.post('/api/v1/prime/sms-holidays/:id/preview', handleOverLoad((req, res) => smsHolidayController.preview(req, res)));
+router.post('/api/v1/prime/sms-holidays/:id/schedule', handleOverLoad((req, res) => smsHolidayController.schedule(req, res)));
+router.post('/api/v1/prime/sms-holidays/:id/send', handleOverLoad((req, res) => smsHolidayController.send(req, res)));
+router.post('/api/v1/prime/sms-holidays/:id/cancel', handleOverLoad((req, res) => smsHolidayController.cancel(req, res)));
+
 router.get('/api/v1/prime/sms-contact-groups',contactGroupHandler('list'));
 router.post('/api/v1/prime/sms-contact-groups',contactGroupHandler('create'));
 router.get('/api/v1/prime/sms-contact-groups/:groupId/contacts',contactGroupHandler('contacts'));

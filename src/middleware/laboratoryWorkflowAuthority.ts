@@ -9,8 +9,11 @@ export function requireLaboratoryWorkflowRole(req: Request, res: Response, next:
     const actor = getAuthUser(req);
     if (!actor) return res.status(401).json({ status: 'error', message: 'Authentication required' });
     if (Number(req.query.tenantId) !== Number(actor.tenantId) ||
-        !roleAllowed(actor.role, ['admin', 'manager', 'scientist'])) {
+        !roleAllowed(actor.role, ['admin', 'manager', 'scientist', 'head_of_laboratory'])) {
         return res.status(403).json({ status: 'error', message: 'Laboratory workflow access denied' });
+    }
+    if (actor.branch == null && normalizeRole(actor.role) === 'headoflaboratory') {
+        return res.status(403).json({ status: 'error', message: 'A laboratory branch must be assigned' });
     }
     if (req.body) req.body.employeeid = actor.employeeid;
     return next();
@@ -94,7 +97,7 @@ export async function requireResultValidationRole(req: Request, res: Response, n
 export function requireResultDeliveryRole(req: Request, res: Response, next: NextFunction) {
     const actor = getAuthUser(req);
     if (!actor) return res.status(401).json({ status: false, message: 'Authentication required' });
-    if (!roleAllowed(actor.role, ['admin', 'manager', 'scientist', 'sonographer', 'customer service representative'])) return res.status(403).json({ status: false, message: 'Result delivery access denied' });
+    if (!roleAllowed(actor.role, ['admin', 'manager', 'scientist', 'head_of_laboratory', 'sonographer', 'customer service representative'])) return res.status(403).json({ status: false, message: 'Result delivery access denied' });
     if (actor.branch == null && !roleAllowed(actor.role, ['admin', 'manager'])) return res.status(403).json({ status: false, message: 'A branch must be assigned to delivery staff' });
     return next();
 }

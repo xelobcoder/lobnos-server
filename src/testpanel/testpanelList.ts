@@ -13,6 +13,7 @@ import KnexConnection from "../database/KnexConnections";
 import { applyTestPanelsAfterInsert } from "../database/appLevelTriggers";
 import { generateNextTestPanelId } from "./testPanelId";
 import { testPanelCache } from "../services/cache/testPanelCache";
+import { ensureTestPanelConfigurationAuditSchema, recordTestPanelConfigurationAudit } from "../models/TestCreation/TestPanelConfigurationAuditRepository";
 
 
 interface TestPanel {
@@ -166,6 +167,7 @@ export const testpanel = {
 				request.body.samplevolume = parseInt(request.body.samplevolume);
 				const { test, price, category, unit, sample, samplevolume, samplecontainer, description } = request.body;
 				const connection = await KnexConnection(tenantId);
+				await ensureTestPanelConfigurationAuditSchema(connection);
 				const trx = await connection.transaction();
 				try {
 					const existing = await trx("test_panels")
@@ -197,6 +199,17 @@ export const testpanel = {
 					}
 
 					await applyTestPanelsAfterInsert(trx, { testid: Number(id), price: Number(price ?? 0), iscustom: 0 });
+					const panel = await trx("test_panels").where({ id }).first();
+					const details = await trx("testdetails").where({ testid: id }).first();
+					await recordTestPanelConfigurationAudit(trx, {
+						testId: Number(id),
+						entityType: "test_panel",
+						entityId: id,
+						action: "create",
+						actorEmployeeId: Number(request.body.employeeid) || null,
+						before: null,
+						after: { panel, details: details ?? null },
+					});
 					await trx.commit();
 					await testPanelCache.invalidate(tenantId);
 					return response.send({ statusCode: 201, status: "success", message: "Panel created successfully" });
@@ -429,8 +442,11 @@ export const testpanel = {
 				}
 
 				const configurationDb=await KnexConnection(tenantId);
+				await ensureTestPanelConfigurationAuditSchema(configurationDb);
                 if(validationRules!==undefined){await ensureParameterDefinitionSchema(configurationDb);await ensureResultSafetySchema(configurationDb);}
                 transaction=await configurationDb.transaction();
+				const beforePanel = await transaction("test_panels").where({ id: testid }).first();
+				const beforeDetails = await transaction("testdetails").where({ testid }).first();
                 const updateQuery=async(sql:string,bindings:any[]) => (await transaction.raw(sql,bindings))[0];
                 const updateMainPanel = await updateQuery(query, [
 					name,
@@ -504,6 +520,17 @@ export const testpanel = {
 					const updateTestDetails = await updateQuery(updatePanel, values);
 					if(analyticTat){await transaction("test_panels").where({id:testid}).update({lab_routine_tat_minutes:analyticTat.minutes || null});}
 					if(validationRules!==undefined)await saveReportValidationRules(transaction,Number(testid),validationRules,Number(employeeid));
+					const afterPanel = await transaction("test_panels").where({ id: testid }).first();
+					const afterDetails = await transaction("testdetails").where({ testid }).first();
+					await recordTestPanelConfigurationAudit(transaction, {
+						testId: Number(testid),
+						entityType: "test_panel",
+						entityId: testid,
+						action: "update",
+						actorEmployeeId: Number(employeeid) || null,
+						before: { panel: beforePanel ?? null, details: beforeDetails ?? null },
+						after: { panel: afterPanel ?? null, details: afterDetails ?? null },
+					});
                     await transaction.commit();
                     await testPanelCache.invalidate(tenantId);
 					changed = false;

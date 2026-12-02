@@ -44,9 +44,12 @@ describe('test-panel QC persistence', () => {
           });
           const repository = new TestPanelRepository();
 
-          expect(await repository.updateQcRequirement(2, 1, true)).toEqual({ found: true, updated: 1 });
+          expect(await repository.updateQcRequirement(2, 1, true, 55)).toEqual({ found: true, updated: 1 });
           expect(await first('test_panels').first()).toMatchObject({ requires_qc: 0 });
           expect(await second('test_panels').first()).toMatchObject({ requires_qc: 1 });
+          expect(await second('test_panel_configuration_audit').first()).toMatchObject({
+               testid: 1, entity_type: 'test_panel', actor_employeeid: 55, action: 'update',
+          });
           expect(await repository.updateQcRequirement(2, 2, true)).toEqual({ found: false, updated: 0 });
      });
 });
@@ -62,12 +65,15 @@ describe('test-panel catalog persistence', () => {
           vi.mocked(KnexConnection).mockImplementation(async tenantId => tenantId === 1 ? first : second);
           const changes: TestPriceChange[] = [{ testid: 1, price: 25, cost: 8 }];
 
-          await new TestPanelRepository().updateBulkPricing(2, changes);
+          await new TestPanelRepository().updateBulkPricing(2, changes, 42);
 
           expect(await first('test_panels').first()).toMatchObject({ price: 10 });
           expect(await first('testdetails').first()).toMatchObject({ testprice: 10, testcost: 2 });
           expect(await second('test_panels').first()).toMatchObject({ price: 25 });
           expect(await second('testdetails').first()).toMatchObject({ testprice: 25, testcost: 8 });
+          expect(await second('test_panel_configuration_audit').first()).toMatchObject({
+               testid: 1, entity_type: 'test_panel', actor_employeeid: 42, action: 'update',
+          });
      });
 
      it('rolls back panel and detail updates together when a later row fails', async () => {
@@ -85,6 +91,7 @@ describe('test-panel catalog persistence', () => {
           expect(await db('testdetails').orderBy('testid')).toMatchObject([
                { testprice: 10, testcost: 2 }, { testprice: 20, testcost: 4 },
           ]);
+          expect(await db('test_panel_configuration_audit').count({ count: '*' }).first()).toMatchObject({ count: 0 });
      });
 
      it('checks, renames, and looks up catalog names in the selected tenant', async () => {
@@ -98,8 +105,9 @@ describe('test-panel catalog persistence', () => {
           expect(await repository.findTestName(2, 1)).toBe('ESR');
           expect(await repository.testNameExists(2, ' ESR ')).toBe(true);
           expect(await repository.testNameExists(1, 'ESR')).toBe(false);
-          expect(await repository.renameTest(2, 1, 'New ESR')).toBe(true);
+          expect(await repository.renameTest(2, 1, 'New ESR', 33)).toBe(true);
           expect(await first('test_panels').first()).toMatchObject({ name: 'CBC' });
           expect(await second('test_panels').first()).toMatchObject({ name: 'New ESR' });
+          expect(await second('test_panel_configuration_audit').first()).toMatchObject({ actor_employeeid: 33, action: 'update' });
      });
 });

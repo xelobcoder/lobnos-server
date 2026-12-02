@@ -26,9 +26,10 @@ describe('workspace layout settings', () => {
      });
 
      it.each(['classic', 'zoho', 'claude', 'ribbon', 'slack', 'portal', undefined, null, 'invalid'])('exposes %j as normal application settings', async value => {
-          mocks.query.mockResolvedValue([{ keyid: 1, workspaceLayout: value, services: '{"enabled":true}', billingsettings: '{"hasNightAdjustment":false}' }]);
+          mocks.query.mockResolvedValue([{ keyid: 1, country_code: 'GH', workspaceLayout: value, services: '{"enabled":true}', billingsettings: '{"hasNightAdjustment":false}' }]);
           const result = await new ApplicationSettings().getAllAppSettings(42);
           expect(mocks.query).toHaveBeenCalledWith(42, 'SELECT * FROM applicationsettings WHERE keyid = 1');
+          if (!result) throw new Error('Expected application settings to be returned');
           expect(result.workspaceLayout).toBe(isWorkspaceLayout(value) ? value : 'classic');
           expect(result.services).toEqual({ enabled: true });
      });
@@ -133,7 +134,7 @@ describe('workspace layout settings', () => {
           mocks.connection.mockResolvedValue(t.db);
           await new ApplicationSettings().updateApplicationSettings(42, { billingLayout } as any);
           expect(t.builder.update).toHaveBeenCalledWith(expect.objectContaining({ billingLayout }));
-          mocks.query.mockResolvedValue([{ keyid: 1, billingLayout, billingsettings: '{"hasNightAdjustment":false}' }]);
+          mocks.query.mockResolvedValue([{ keyid: 1, country_code: 'GH', billingLayout, billingsettings: '{"hasNightAdjustment":false}' }]);
           expect((await new ApplicationSettings().getAllAppSettings(42))?.billingLayout).toBe(billingLayout);
      });
      it('preserves billing layout when an older settings client omits the new field', async () => {
@@ -147,7 +148,7 @@ describe('workspace layout settings', () => {
      });
      it('defaults missing and unrecognized billing layouts to the current compact page', async () => {
           for (const billingLayout of [undefined, null, 'unknown']) {
-               mocks.query.mockResolvedValue([{ keyid: 1, billingLayout }]);
+               mocks.query.mockResolvedValue([{ keyid: 1, country_code: 'GH', billingLayout, billingsettings: '{"hasNightAdjustment":false}' }]);
                expect((await new ApplicationSettings().getAllAppSettings(42))?.billingLayout).toBe('multi-compact');
           }
      });
@@ -155,7 +156,7 @@ describe('workspace layout settings', () => {
           const t=tenant({keyid:1,labCheckoutMode:'direct'});mocks.connection.mockResolvedValue(t.db);
           await new ApplicationSettings().updateApplicationSettings(42,{labCheckoutMode} as any);
           expect(t.builder.update).toHaveBeenCalledWith(expect.objectContaining({labCheckoutMode}));
-          mocks.query.mockResolvedValue([{keyid:1,labCheckoutMode}]);expect((await new ApplicationSettings().getAllAppSettings(42))?.labCheckoutMode).toBe(labCheckoutMode);
+          mocks.query.mockResolvedValue([{keyid:1,country_code:'GH',labCheckoutMode,billingsettings:'{"hasNightAdjustment":false}'}]);expect((await new ApplicationSettings().getAllAppSettings(42))?.labCheckoutMode).toBe(labCheckoutMode);
      });
      it('preserves the cashier workflow when an older settings client omits it',async()=>{
           const t=tenant({keyid:1,labCheckoutMode:'separate_cashier'});mocks.connection.mockResolvedValue(t.db);await new ApplicationSettings().updateApplicationSettings(42,{} as any);expect(t.builder.update).toHaveBeenCalledWith(expect.objectContaining({labCheckoutMode:'separate_cashier'}));

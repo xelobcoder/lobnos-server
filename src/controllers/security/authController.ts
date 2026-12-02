@@ -17,6 +17,7 @@ import { Request, Response } from "express";
 import { PatientPortalAccountService } from "../../models/patient-portal/PatientPortalAccountService";
 import { LoginCooldownError } from '../../models/auth/LoginAttemptSecurity';
 import { isStaffPasswordExpired } from '../../models/auth/StaffPasswordPolicy';
+import { resolveSignInLocation } from '../../models/security/SignInLocation';
 export class AuthController {
 	private tokenValidator: TokenValidator;
 
@@ -64,7 +65,16 @@ export class AuthController {
 			const numericEmployeeId = parseInt(String(employeeid), 10);
 			const resolvedTenantId = effectiveTenantId(tenantId);
 			const deviceFingerprint = hashDeviceFingerprint(clientType === 'device-manager' ? req.get('x-device-id') : browserInfo?.deviceId ?? req.get('x-device-id'));
-			const sessionBrowserInfo = { ...(browserInfo ?? {}), clientType, userAgent: req.get('user-agent') || browserInfo?.userAgent, ip: req.ip };
+			const ipAddress = req.ip || null;
+			const location = await resolveSignInLocation(ipAddress);
+			const browserUserAgent = typeof browserInfo?.userAgent === 'string' ? browserInfo.userAgent.trim() : '';
+			const sessionBrowserInfo = {
+				...(browserInfo ?? {}),
+				clientType,
+				userAgent: (browserUserAgent || req.get('user-agent') || '').slice(0, 512) || null,
+				ip: ipAddress,
+				location,
+			};
 
 			const applicationLoginLoggingService = new ApplicationLoginLoggingService(numericEmployeeId, tenantId);
 			const session = await applicationLoginLoggingService.initUserLoginSession(sessionBrowserInfo, deviceFingerprint, clientType, user.password);

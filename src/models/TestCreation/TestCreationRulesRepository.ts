@@ -2,6 +2,11 @@ import {definitionForSave} from './parameterDefinition';
 import {unitForSave} from './UnitCatalogue';
 import {ensureParameterDefinitionSchema} from './parameterSchema';
 import KnexConnection from "../../database/KnexConnections";
+import {
+     ensureTestPanelConfigurationAuditSchema,
+     getTestPanelConfigurationChangedFields,
+     recordTestPanelConfigurationAudit,
+} from './TestPanelConfigurationAuditRepository';
 const parameterError = (message:string) => Object.assign(new Error(message),{statusCode:400});
 export interface TestCreationRule {
      id?: number;
@@ -77,11 +82,14 @@ class TestCreationRulesRepository {
           return parsedValue > 0 ? 1 : 0;
      }
 
-     async create(rulesData: TestCreationRule[], testid: number): Promise<number[]> {
+     async create(rulesData: TestCreationRule[], testid: number, actorEmployeeId?: number | null, outerTransaction?: any): Promise<number[]> {
           const conn = await this.connection;
-          await ensureParameterDefinitionSchema(conn);
+          if (!outerTransaction) {
+               await ensureParameterDefinitionSchema(conn);
+               await ensureTestPanelConfigurationAuditSchema(conn);
+          }
           if (!Array.isArray(rulesData) || !rulesData.length) throw parameterError('Add at least one parameter');
-          return conn.transaction(async (trx: any) => {
+          const execute = async (trx: any): Promise<number[]> => {
                const panel = await trx('test_panels').where({id:testid}).forUpdate().first('id');
                if (!panel) throw parameterError('Test panel not found');
                const existingRules = await trx('testcreationrules').where({testid}).select('*');
@@ -108,11 +116,15 @@ class TestCreationRulesRepository {
                     return {rule:{...rule,name:existing && rule.name===existing.name ? existing.name : name},existing};
                });
                const removed = existingRules.filter((row:any) => !ids.has(Number(row.id)));
+               const auditChanges: { id: number; action: 'create' | 'update' | 'delete'; before: unknown | null; after: unknown | null }[] = [];
                if (removed.length) {
                     const removedIds = removed.map((row:any) => row.id);
                     for (const table of ['test_results','test_results_ultrasound','test_results_audit_log']) {
                          if (await trx.schema.hasTable(table) && await trx(table).whereIn('fieldid',removedIds).first())
                               throw parameterError('A parameter with historical results cannot be removed');
+                    }
+                    for (const removedRule of removed) {
+                         auditChanges.push({ id: Number(removedRule.id), action: 'delete', before: removedRule, after: null });
                     }
                     await trx('testcreationrules').where({testid}).whereIn('id',removedIds).delete();
                }
@@ -157,6 +169,8 @@ class TestCreationRulesRepository {
                          await trx('testcreationrules')
                               .where({ testid, id: existingRule.id })
                               .update(updateData);
+                         const after = await trx('testcreationrules').where({ testid, id: existingRule.id }).first();
+                         auditChanges.push({ id: Number(existingRule.id), action: 'update', before: existingRule, after });
                          insertedIds.push(existingRule.id);
                     } else {
                          const insertData = {
@@ -166,12 +180,37 @@ class TestCreationRulesRepository {
                          };
                          const result = await trx('testcreationrules')
                               .insert(insertData);
-                         insertedIds.push(Array.isArray(result) ? result[0] : result);
+                         const insertedId = Array.isArray(result) ? result[0] : result;
+                         const after = await trx('testcreationrules').where({ id: insertedId, testid }).first();
+                         auditChanges.push({ id: Number(insertedId), action: 'create', before: null, after });
+                         insertedIds.push(insertedId);
                     }
                }
 
+               if (auditChanges.length) {
+                    const action = auditChanges.every(change => change.action === auditChanges[0].action)
+                         ? auditChanges[0].action
+                         : 'update';
+                    const before = auditChanges.map(change => ({ id: change.id, action: change.action, configuration: change.before }));
+                    const after = auditChanges.map(change => ({ id: change.id, action: change.action, configuration: change.after }));
+                    const changedFields = auditChanges.flatMap(change =>
+                         getTestPanelConfigurationChangedFields(change.before, change.after)
+                              .map(field => `${change.id}.${field}`));
+                    await recordTestPanelConfigurationAudit(trx, {
+                         testId: testid,
+                         entityType: 'parameters',
+                         entityId: testid,
+                         action,
+                         actorEmployeeId,
+                         changedFields,
+                         before,
+                         after,
+                    });
+               }
+
                return insertedIds;
-          });
+          };
+          return outerTransaction ? execute(outerTransaction) : conn.transaction(execute);
      }
 
      async findByTestId(testId: number): Promise<TestCreationRule[]> {
@@ -200,40 +239,84 @@ class TestCreationRulesRepository {
           }
      }
 
-     async update(id: number, updates: Partial<TestCreationRule>): Promise<boolean> {
+     async update(id: number, updates: Partial<TestCreationRule>, actorEmployeeId?: number | null): Promise<boolean> {
           try {
                const conn = await this.connection;
                await ensureParameterDefinitionSchema(conn);
-               const result = await conn('testcreationrules')
-                    .where('id', id)
-                    .update(updates);
-               return result > 0;
+               await ensureTestPanelConfigurationAuditSchema(conn);
+               return conn.transaction(async (trx: any) => {
+                    const before = await trx('testcreationrules').where({ id }).forUpdate().first();
+                    if (!before) return false;
+                    const result = await trx('testcreationrules').where('id', id).update(updates);
+                    if (result > 0) {
+                         const after = await trx('testcreationrules').where({ id }).first();
+                         await recordTestPanelConfigurationAudit(trx, {
+                              testId: Number(before.testid),
+                              entityType: 'parameter',
+                              entityId: id,
+                              action: 'update',
+                              actorEmployeeId,
+                              before,
+                              after,
+                         });
+                    }
+                    return result > 0;
+               });
           } catch (error) {
                throw error;
           }
      }
 
-     async delete(id: number): Promise<boolean> {
+     async delete(id: number, actorEmployeeId?: number | null): Promise<boolean> {
           try {
                const conn = await this.connection;
                await ensureParameterDefinitionSchema(conn);
-               const result = await conn('testcreationrules')
-                    .where('id', id)
-                    .delete();
-               return result > 0;
+               await ensureTestPanelConfigurationAuditSchema(conn);
+               return conn.transaction(async (trx: any) => {
+                    const before = await trx('testcreationrules').where({ id }).forUpdate().first();
+                    if (!before) return false;
+                    const result = await trx('testcreationrules').where('id', id).delete();
+                    if (result > 0) {
+                         await recordTestPanelConfigurationAudit(trx, {
+                              testId: Number(before.testid),
+                              entityType: 'parameter',
+                              entityId: id,
+                              action: 'delete',
+                              actorEmployeeId,
+                              before,
+                              after: null,
+                         });
+                    }
+                    return result > 0;
+               });
           } catch (error) {
                throw error;
           }
      }
 
-     async deleteByTestId(testId: number): Promise<boolean> {
+     async deleteByTestId(testId: number, actorEmployeeId?: number | null): Promise<boolean> {
           try {
                const conn = await this.connection;
                await ensureParameterDefinitionSchema(conn);
-               const result = await conn('testcreationrules')
-                    .where('testid', testId)
-                    .delete();
-               return result > 0;
+               await ensureTestPanelConfigurationAuditSchema(conn);
+               return conn.transaction(async (trx: any) => {
+                    const before = await trx('testcreationrules').where('testid', testId).forUpdate().select('*');
+                    const result = await trx('testcreationrules').where('testid', testId).delete();
+                    if (result > 0) {
+                         for (const rule of before) {
+                              await recordTestPanelConfigurationAudit(trx, {
+                                   testId,
+                                   entityType: 'parameter',
+                                   entityId: rule.id,
+                                   action: 'delete',
+                                   actorEmployeeId,
+                                   before: rule,
+                                   after: null,
+                              });
+                         }
+                    }
+                    return result > 0;
+               });
           } catch (error) {
                throw error;
           }

@@ -43,7 +43,16 @@ it.each([
  ['GET','/api/v1/prime/sms/failed/transaction/retry/1/2','send'],['GET','/api/v1/sms/events/1/toggle','setup'],
  ['GET','/api/v1/applicationsettings/smsupdate','setup'],['PUT','/api/v1/application/sms/create/template/columns','setup'],
  ['GET','/api/v1/sms/events/trigger/payment-made','transactional'],['POST','/api/v1/prime/sms-templates','manage'],
+ ['POST','/api/v1/sms/events/birthday/42/send','setup'],
  ['POST','/api/v1/prime/sms-jobs/preview','send'],['GET','/api/v1/prime/sms-analytics/totals','read'],
+ ['GET','/api/v1/prime/sms-holidays','read'],
+ ['GET','/api/v1/prime/sms-holidays/12','read'],
+ ['POST','/api/v1/prime/sms-holidays','manage'],
+ ['PUT','/api/v1/prime/sms-holidays/12','manage'],
+ ['POST','/api/v1/prime/sms-holidays/12/preview','send'],
+ ['POST','/api/v1/prime/sms-holidays/12/schedule','send'],
+ ['POST','/api/v1/prime/sms-holidays/12/send','send'],
+ ['POST','/api/v1/prime/sms-holidays/12/cancel','manage'],
  ])('classifies legacy and current URLs: %s %s',(method,path,capability)=>expect(smsCapabilityFor(method,path)).toBe(capability));
 it('rejects forged body identities as a source of privilege',async()=>{
  const req:any={method:'PUT',path:'/api/v1/prime/sms-templates/1',query:{tenantId:1},body:{createdBy:1},authUser:{employeeid:7,tenantId:1,role:'cashier'}};

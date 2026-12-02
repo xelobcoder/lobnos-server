@@ -4,6 +4,8 @@ import { SampleHandler } from "../../../models/operations/sample/sampleClass";
 import { customError, responseError } from "../../../hooks/helper";
 import { HTTPSTATUSERRORS } from "../../../Errors/HTTPErrors";
 import { OperationsFailures } from "../../../models/operations/types";
+import { getAuthUser } from "../../../middleware/authority";
+import { PrimeEventsSMSDataSource } from "../../../models/application/sms/events/PrimeEventsDataSource";
 
 export const getRejectedSamplesList = async (request: Request<{}, {}, {}, {
 	count: number, page: number, tenantId: string
@@ -24,6 +26,24 @@ export const rejectedSampleApproval = async (request: Request<{}, {}, {}, { tena
 		const tenantIdP = parseInt(tenantId);
 		const approval = await SampleHandler.updateTestSampleApprovalStatusBulk(tenantIdP, request.body as any);
 		response.send({ status: approval.status ? "success" : "error", message: approval.message });
+		const employeeId = getAuthUser(request)?.employeeid;
+		const rejectedAscensionIds = Array.isArray(request.body)
+			? [...new Set(request.body.filter((sample: any) => Number(sample?.approvalstatus) === 0).map((sample: any) => Number(sample?.id)).filter((id: number) => Number.isSafeInteger(id) && id > 0))]
+			: [];
+		if (approval.status && rejectedAscensionIds.length && employeeId) {
+			const smsEvents = new PrimeEventsSMSDataSource(tenantIdP);
+			for (const ascensionId of rejectedAscensionIds) {
+				void smsEvents.sampleRejectionEvent(tenantIdP, ascensionId, employeeId)
+					.then((result) => {
+						if (result?.status === false) logger.warn('SAMPLE_REJECTION_SMS was not queued', { tenantId: tenantIdP, ascensionId });
+					})
+					.catch((err) => logger.error('SAMPLE_REJECTION_SMS queue failed', {
+						tenantId: tenantIdP, ascensionId, code: err?.code || 'UNKNOWN',
+					}));
+			}
+		} else if (approval.status && rejectedAscensionIds.length) {
+			logger.error('SAMPLE_REJECTION_SMS queue skipped because the authenticated employee is missing', { tenantId: tenantIdP });
+		}
 	} catch (error) {
 		logger.error(error);
 		responseError(response);

@@ -3,6 +3,9 @@ import { getAuthUser } from '../../middleware/authority';
 import { PhysicalSampleService, PhysicalSampleStatus } from '../../models/samples/PhysicalSampleService';
 import { PhysicalSampleCommunicationService } from '../../models/samples/PhysicalSampleCommunicationService';
 import { roleAllowed } from '../../middleware/roles';
+import KnexConnection from '../../database/KnexConnections';
+import { PrimeEventsSMSDataSource } from '../../models/application/sms/events/PrimeEventsDataSource';
+import logger from '../../hooks/logger';
 
 const ALLOWED_ROLES = ['admin', 'manager', 'scientist', 'phelobotomist', 'phlebotomist'];
 
@@ -32,6 +35,60 @@ export class PhysicalSampleController {
                response.json({ success: true, data: await new PhysicalSampleService(actor.tenantId).auditDetail(Number(request.params.id)) });
           } catch (error: any) {
                response.status(/not found/i.test(error.message) ? 404 : 400).json({ success: false, message: error.message || 'Unable to load sample audit history' });
+          }
+     }
+
+     static async sendRejectionSms(request: Request, response: Response): Promise<void> {
+          const actor = getAuthUser(request)!;
+          if (!roleAllowed(actor.role, ['admin', 'manager', 'scientist'])) {
+               response.status(403).json({ success: false, message: 'You are not authorized to send rejection notifications' });
+               return;
+          }
+          const sampleId = Number(request.params.id);
+          if (!Number.isSafeInteger(sampleId) || sampleId <= 0) {
+               response.status(400).json({ success: false, message: 'Valid sample ID is required' });
+               return;
+          }
+          try {
+               const connection = await KnexConnection(actor.tenantId);
+               const sampleRow = await connection('physical_samples').where({ id: sampleId }).first('billingid', 'status');
+               if (!sampleRow) {
+                    response.status(404).json({ success: false, message: 'Rejected sample not found' });
+                    return;
+               }
+               const bill = await connection('billing').where({ billingid: sampleRow.billingid }).first('branchid');
+               if (!bill || (!roleAllowed(actor.role, ['admin']) && (actor.branch == null || Number(bill.branchid) !== Number(actor.branch)))) {
+                    response.status(404).json({ success: false, message: 'Rejected sample not found' });
+                    return;
+               }
+               if (sampleRow.status !== 'rejected') {
+                    response.status(409).json({ success: false, message: 'A rejection SMS can only be sent for a rejected sample' });
+                    return;
+               }
+               const sample = await new PhysicalSampleService(actor.tenantId).auditDetail(sampleId);
+               if (sample.status !== 'rejected') {
+                    response.status(409).json({ success: false, message: 'A rejection SMS can only be sent for a rejected sample' });
+                    return;
+               }
+               const ascensionId = Number(sample.tests?.[0]?.ascensionId);
+               if (!Number.isSafeInteger(ascensionId) || ascensionId <= 0) {
+                    response.status(409).json({ success: false, message: 'This sample has no linked test order for a rejection notification' });
+                    return;
+               }
+               const result = await new PrimeEventsSMSDataSource(actor.tenantId)
+                    .sampleRejectionEvent(actor.tenantId, ascensionId, actor.employeeid);
+               if (result?.status !== 'success') {
+                    response.status(409).json({ success: false, message: 'Rejection SMS was not queued. Check facility SMS activation, event settings and the patient contact.' });
+                    return;
+               }
+               response.status(202).json({ success: true, data: { status: 'queued' } });
+          } catch (error: any) {
+               const notFound = /not found/i.test(error?.message);
+               logger.error('Unable to queue sample rejection SMS', { tenantId: actor.tenantId, sampleId, code: error?.code || 'UNKNOWN' });
+               response.status(notFound ? 404 : 500).json({
+                    success: false,
+                    message: notFound ? 'Rejected sample not found' : 'Unable to queue rejection SMS',
+               });
           }
      }
 

@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
      responseError: vi.fn(),
      getPanelEditSingle: vi.fn(async () => [{ id: 1 }]),
      masterPanel: { id: 5, name: 'Imported', departmentName: 'Chemistry', price: 10 },
+     updateQcRequirement: vi.fn(),
+     updateBulkPricing: vi.fn(),
 }));
 
 vi.mock('../../services/cache/testPanelCache', () => ({ testPanelCache: { invalidate: mocks.invalidate } }));
@@ -30,6 +32,12 @@ vi.mock('../../models/system-admin/MasterTestPanelRepository', () => ({
           async getMasterSetupLiteratureByTestId() { return null; }
           async getMasterTestDetailCategoriesByTestId() { return []; }
           async getTestCreationRulesByTestId() { return []; }
+     },
+}));
+vi.mock('../../testpanel/TestPanelRepository', () => ({
+     TestPanelRepository: class {
+          updateQcRequirement(...args: unknown[]) { return mocks.updateQcRequirement(...args); }
+          updateBulkPricing(...args: unknown[]) { return mocks.updateBulkPricing(...args); }
      },
 }));
 
@@ -63,6 +71,8 @@ function builder() {
 beforeEach(() => {
      vi.clearAllMocks();
      mocks.invalidate.mockImplementation(async () => undefined);
+     mocks.updateQcRequirement.mockResolvedValue({ found: true, updated: 1 });
+     mocks.updateBulkPricing.mockResolvedValue(undefined);
 });
 
 describe('test-panel controller cache invalidation', () => {
@@ -74,48 +84,37 @@ describe('test-panel controller cache invalidation', () => {
      });
 
      it('invalidates QC requirement changes after the database update', async () => {
-          const query = builder();
-          query.first.mockResolvedValue({ id: 1 });
-          mocks.connection.mockResolvedValue(vi.fn(() => query));
           const order: string[] = [];
-          query.update.mockImplementation(async () => { order.push('update'); return 1; });
+          mocks.updateQcRequirement.mockImplementation(async () => { order.push('update'); return { found: true, updated: 1 }; });
           mocks.invalidate.mockImplementation(async () => { order.push('invalidate'); });
           const res = response();
           vi.mocked(res.send).mockImplementation(() => { order.push('response'); return res; });
           await putTestPanelQcRequirement(request({ testid: 1, requiresQc: true }, { tenantId: '12' }), res);
           expect(order).toEqual(['update', 'invalidate', 'response']);
           expect(mocks.invalidate).toHaveBeenCalledWith(12);
-          expect(mocks.connection).toHaveBeenCalledWith(12);
-          expect(query.where).toHaveBeenCalledWith({ id: 1 });
-          expect(query.update).toHaveBeenCalledWith({ requires_qc: 1 });
+          expect(mocks.updateQcRequirement).toHaveBeenCalledWith(12, 1, true, undefined);
      });
 
      it('leaves the cache unchanged when a QC test does not exist', async () => {
-          const query = builder();
-          query.first.mockResolvedValue(undefined);
-          mocks.connection.mockResolvedValue(vi.fn(() => query));
+          mocks.updateQcRequirement.mockResolvedValue({ found: false, updated: 0 });
           const res = response();
           await putTestPanelQcRequirement(request({ testid: 42, requiresQc: false }, { tenantId: '12' }), res);
           expect(mocks.customError).toHaveBeenCalledWith('Test panel not found', 404, res);
-          expect(query.update).not.toHaveBeenCalled();
           expect(mocks.invalidate).not.toHaveBeenCalled();
      });
 
      it('preserves no-op updates and accepts a disabled QC requirement', async () => {
-          const query = builder();
-          query.first.mockResolvedValue({ id: 1 });
-          query.update.mockResolvedValue(0);
-          mocks.connection.mockResolvedValue(vi.fn(() => query));
+          mocks.updateQcRequirement.mockResolvedValue({ found: true, updated: 0 });
           const res = response();
           await putTestPanelQcRequirement(request({ testid: 1, requiresQc: false }, { tenantId: '12' }), res);
-          expect(query.update).toHaveBeenCalledWith({ requires_qc: 0 });
+          expect(mocks.updateQcRequirement).toHaveBeenCalledWith(12, 1, false, undefined);
           expect(mocks.invalidate).not.toHaveBeenCalled();
           expect(res.send).toHaveBeenCalledWith({ status: 'success', testid: 1, requiresQc: false });
      });
 
      it('reports QC persistence errors without invalidating the cache', async () => {
           const failure = new Error('Database unavailable');
-          mocks.connection.mockRejectedValueOnce(failure);
+          mocks.updateQcRequirement.mockRejectedValueOnce(failure);
           const res = response();
           await putTestPanelQcRequirement(request({ testid: 1, requiresQc: false }, { tenantId: '12' }), res);
           expect(mocks.responseError).toHaveBeenCalledWith(res, failure);
@@ -123,21 +122,14 @@ describe('test-panel controller cache invalidation', () => {
      });
 
      it('invalidates bulk pricing only after commit and leaves a rolled-back batch alone', async () => {
-          const query = builder();
           const order: string[] = [];
-          const trx = Object.assign(vi.fn(() => query), {
-               commit: vi.fn(async () => { order.push('commit'); }),
-               rollback: vi.fn(async () => undefined),
-               fn: { now: vi.fn() },
-          });
-          mocks.connection.mockResolvedValue({ transaction: async () => trx });
+          mocks.updateBulkPricing.mockImplementationOnce(async () => { order.push('commit'); });
           mocks.invalidate.mockImplementation(async () => { order.push('invalidate'); });
           const req = request({ tests: [{ testid: 1, price: 20, cost: 5 }] }, { tenantId: 12 });
           await putBulkTestPricingUpdate(req, response());
           expect(order).toEqual(['commit', 'invalidate']);
-          query.update.mockRejectedValueOnce(new Error('Pricing write failed'));
+          mocks.updateBulkPricing.mockRejectedValueOnce(new Error('Pricing write failed'));
           await putBulkTestPricingUpdate(req, response());
-          expect(trx.rollback).toHaveBeenCalledOnce();
           expect(mocks.invalidate).toHaveBeenCalledOnce();
           expect(mocks.customError).toHaveBeenCalledWith('Failed to update test pricing', 500, expect.anything());
      });

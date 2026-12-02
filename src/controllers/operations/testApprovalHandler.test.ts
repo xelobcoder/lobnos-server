@@ -40,6 +40,11 @@ describe('result validation revision API', () => {
   expect(res.status).toHaveBeenCalledWith(403);
   expect(mocks.details).not.toHaveBeenCalled();
  });
+ it('lets the Head of Laboratory load result validation even when not on the reviewer list', async () => {
+  mocks.actor.mockReturnValue({ ...actor, role: 'head_of_laboratory' }); mocks.allowed.mockResolvedValue(false);
+  const res = response(); await getAscensionApprovalDetailsHandler({ query: { ascensionid: '1', tenantId: '1' } } as any, res);
+  expect(res.json).toHaveBeenCalledWith({ staff: [], approval_revision: 6, requires_revalidation: true, payment_allowed: true });
+ });
  it('submits the reviewed revision using canonical actor identity', async () => {
   const res = response(); mocks.approve.mockResolvedValue(true);
   await updateAscensionApprovalDetailsHandler({ query: { ascensionid: '1', tenantId: '99' }, body: { approval_revision: 6, employeeid: 99 } } as any, res);

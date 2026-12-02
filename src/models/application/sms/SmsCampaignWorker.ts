@@ -11,12 +11,21 @@ import { normalizeSmsPhone } from './SmsMessageMetrics';
 import { MANUAL_APPOINTMENT_SMS, resolveAppointmentSmsContact, SHARED_APPOINTMENT_SMS_BODY } from '../../appointments/AppointmentSmsContact';
 
 const LEASE_MS = 120_000;
+function providerMessageId(row: any): string | null {
+    const raw = row?.id ?? row?.message_id ?? row?.messageId ?? row?.sms_id ?? row?.smsId;
+    const value = typeof raw === 'number' && Number.isSafeInteger(raw) ? String(raw) : raw;
+    return typeof value === 'string' && /^[\w-]{1,64}$/.test(value) ? value : null;
+}
+
 export function deliveryCallbackUrl(tenantId: number, jobid: number, token: string): string | undefined {
+    if (process.env.NODE_ENV !== 'production') return undefined;
     const base = process.env.SMS_CALLBACK_BASE_URL || process.env.APPHOST_PRODUCTION;
     if (!base) return undefined;
     try {
         const url = new URL(base.includes('://') ? base : 'https://' + base);
-        if (url.protocol !== 'https:' || ['localhost', '127.0.0.1'].includes(url.hostname)) return undefined;
+        const hostname = url.hostname.toLowerCase();
+        if (url.protocol !== 'https:' || hostname === 'localhost' || hostname.endsWith('.localhost')
+            || hostname === '127.0.0.1' || hostname === '[::1]') return undefined;
         url.pathname = `/api/v1/sms-delivery/${tenantId}/${jobid}/${token}`; url.search = ''; url.hash = '';
         return url.toString();
     } catch { return undefined; }
@@ -148,11 +157,19 @@ export async function processSmsDispatch(tenantId: number, db: any, dispatch: an
             await db('primesmsjobrecipients').whereIn('recid',batch.map(row=>row.recid)).where({deliverystatus:'submitting'}).update({deliverystatus:'queued'});
             await block(result.message||'Arkesel account requires attention before sending',true);return;
         }
-        const accepted=result?.status==='success'&&Array.isArray(result.data)?result.data:[];
+        const data = result?.data;
+        const accepted = result?.status === 'success'
+            ? Array.isArray(data) ? data : data && typeof data === 'object' ? [data] : providerMessageId(result) ? [result] : []
+            : [];
         for(const recipient of batch){
             const match=accepted.find((row:any)=>normalizeSmsPhone(row.recipient)===normalizeSmsPhone(recipient.phonee164)) || (batch.length===1&&accepted.length===1&&!accepted[0].recipient?accepted[0]:null);
-            const id=typeof match?.id==='string'&&/^[\w-]{1,64}$/.test(match.id)&&accepted.filter((row:any)=>row.id===match.id).length===1?match.id:null;
+            const candidateId = providerMessageId(match);
+            const id = candidateId && accepted.filter((row:any)=>providerMessageId(row)===candidateId).length===1 ? candidateId : null;
             const state=id?(dispatch.sandbox?'sandbox':'submitted'):result?.uncertain||result?.status==='success'?'unknown':'failed';
+            if (state === 'unknown') logger.warn('[SMS] Provider acceptance could not be tied to a unique message ID', {
+                tenantId, jobId: dispatch.jobid, recipientId: recipient.recid, providerCode: result?.code || null,
+                providerStatus: result?.status || 'unknown',
+            });
             await db('primesmsjobrecipients').where({recid:recipient.recid}).whereIn('deliverystatus',['submitting','unknown']).update({deliverystatus:state,messageid:id,sentat:id?new Date():null,errorcode:state==='unknown'?'Provider acceptance is uncertain; check before retrying':state==='failed'?String(result?.message||'Provider rejected the message').slice(0,100):null});
         }
         if(result?.uncertain)break;

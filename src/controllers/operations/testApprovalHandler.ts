@@ -19,7 +19,8 @@ export const getAscensionApprovalDetailsHandler = async (req: Request, res: Resp
           const db = await KnexConnection(actor.tenantId);
           const row = await db('test_ascension as test').join('billing as bill', 'bill.billingid', 'test.billingid').where('test.id', id).select('bill.branchid', 'test.testid').first();
           if (!row || actor.branch != null && Number(row.branchid) !== Number(actor.branch)) return res.status(404).json({ status: false, message: 'Ordered test not found in your branch' });
-          const canValidate = await ResultSettings.canStaffApproveResult(actor.tenantId, actor.employeeid);
+          const canValidate = normalizeRole(actor.role) === 'headoflaboratory' ||
+               await ResultSettings.canStaffApproveResult(actor.tenantId, actor.employeeid);
           const sonographerUltrasound = normalizeRole(actor.role) === 'sonographer' &&
                actor.branch != null && Number(row.branchid) === Number(actor.branch) &&
                await ImagingResultAuditRepository.isUltrasoundTest(db, Number(row.testid)) &&

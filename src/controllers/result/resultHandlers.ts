@@ -28,6 +28,8 @@ import ResultDeliveryClass from "./resultDelivery";
 import { InAppNotificationService } from "../../models/application/in-app-notifications/InAppNotificationService";
 import LoggingCriticalValueAlertRepository from "../../models/creator/Repo/loggingCriticalValueAlertRepository";
 import { roleAllowed, normalizeRole } from "../../middleware/roles";
+import { requiresTestPanelConfigurationApproval } from "../../middleware/testPanelAuthority";
+import TestPanelConfigurationApprovalRepository from "../../models/TestCreation/TestPanelConfigurationApprovalRepository";
 import { assertLabTestAccess } from "../../models/operations/LabAccessPolicy";
 import ApplicationSettings from "../../models/application/appsettings/appset";
 import { loadReleasedLaboratoryReport } from "../../models/result/LaboratoryReportData";
@@ -226,9 +228,26 @@ export const testCreationRuleUpdateHandler = async (request: Request<{}, {}, { t
 		if (data.length === 0)
 			return customError("wrong format provided", 404, response)
 		const tenantIdP = parseInt(tenantId.toString())
+		const actor = getAuthUser(request);
+		if (!actor) return customError("Authentication required", 401, response);
+
+		if (requiresTestPanelConfigurationApproval(actor.role)) {
+			const proposalId = await new TestPanelConfigurationApprovalRepository(tenantIdP).submit(
+				parsedTestId,
+				'parameters',
+				data,
+				{ employeeId: actor.employeeid, role: actor.role, branch: actor.branch },
+			);
+			return response.status(202).send({
+				status: true,
+				pendingApproval: true,
+				proposalId,
+				message: "Parameter changes submitted for approval. Live settings remain unchanged until approved.",
+			});
+		}
 
 		const repository = new TestCreationRulesRepository(tenantIdP);
-		const createFields: number[] = await repository.create(data, parsedTestId);
+		const createFields: number[] = await repository.create(data, parsedTestId, actor.employeeid);
 		const status = createFields.length > 0 ? true : false
 		response.send({ status, message: status ? "fields created successfully" : "error occured creating fields", data: await repository.findByTestId(parsedTestId) })
 	} catch (err:any) {

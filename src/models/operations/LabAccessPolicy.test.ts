@@ -45,6 +45,7 @@ describe("scientist assignment authorization", () => {
           await expect(assertLabTestAccess(db, actor, 1)).resolves.toBeUndefined();
           await expect(assertLabTestAccess(db, actor, 1, true)).rejects.toThrow("Claim");
           await expect(assertLabTestAccess(db, { ...actor, role: "admin" }, 1, true)).resolves.toBeUndefined();
+          await expect(assertLabTestAccess(db, { ...actor, role: "head_of_laboratory" }, 1, true)).resolves.toBeUndefined();
      });
      it("allows team reads and optionally unassigned claiming while keeping edits assigned", async () => {
           setup({ visibility: "team", editing: "assigned" });

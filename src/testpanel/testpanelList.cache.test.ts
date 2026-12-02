@@ -52,6 +52,13 @@ function request<TBody, TQuery>(body: TBody, query: TQuery): Request<{}, {}, TBo
 	return Object.assign(Object.create(express.request), { body, query });
 }
 
+function configurationDatabase(trx: any) {
+	return {
+		schema: { hasTable: vi.fn(async () => true) },
+		transaction: vi.fn(async () => trx),
+	};
+}
+
 describe("test-panel cache integration", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -153,7 +160,12 @@ describe("test-panel cache integration", () => {
 
 	it("invalidates single edits only after both catalogue and detail writes finish", async () => {
 		const order: string[] = [];
-		const trx = {
+		const query = {
+			where: vi.fn().mockReturnThis(),
+			first: vi.fn(async () => ({ id: 1, testid: 1 })),
+			insert: vi.fn(async () => [1]),
+		};
+		const trx = Object.assign(vi.fn(() => query), {
 			raw: vi.fn(async (query: string) => {
 				order.push(query.includes("UPDATE test_panels") ? "panel" : "details");
 				return [{ affectedRows: 1 }];
@@ -161,8 +173,9 @@ describe("test-panel cache integration", () => {
 			commit: vi.fn(async () => { order.push("commit"); }),
 			rollback: vi.fn(),
 			isCompleted: vi.fn().mockReturnValue(false),
-		};
-		mocks.connection.mockResolvedValue({ transaction: async () => trx });
+			fn: { now: vi.fn() },
+		});
+		mocks.connection.mockResolvedValue(configurationDatabase(trx));
 		mocks.invalidate.mockImplementation(async () => { order.push("invalidate"); });
 		const res = response();
 		vi.mocked(res.send).mockImplementation(() => { order.push("response"); return res; });
@@ -171,13 +184,19 @@ describe("test-panel cache integration", () => {
 	});
 
 	it("rolls back and invalidates a single edit if the detail write fails", async () => {
-		const trx = {
+		const query = {
+			where: vi.fn().mockReturnThis(),
+			first: vi.fn(async () => ({ id: 1, testid: 1 })),
+			insert: vi.fn(async () => [1]),
+		};
+		const trx = Object.assign(vi.fn(() => query), {
 			raw: vi.fn().mockResolvedValueOnce([{ affectedRows: 1 }]).mockRejectedValueOnce(new Error("Details failed")),
 			commit: vi.fn(),
 			rollback: vi.fn(),
 			isCompleted: vi.fn().mockReturnValue(false),
-		};
-		mocks.connection.mockResolvedValue({ transaction: async () => trx });
+			fn: { now: vi.fn() },
+		});
+		mocks.connection.mockResolvedValue(configurationDatabase(trx));
 		const res = response();
 		await testpanel.putSingleTestPanel(12, request({ id: 1, testid: 1 }, {}), res);
 		expect(trx.rollback).toHaveBeenCalledOnce();

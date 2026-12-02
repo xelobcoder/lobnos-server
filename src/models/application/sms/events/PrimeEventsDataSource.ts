@@ -7,6 +7,7 @@ import { SmsMessageParser } from "../PrimeSms/SmsMessageParser";
 import { PrimesmsEventsRepository } from "./PrimesmsEventsRepository";
 import { validateModuleConfiguration } from "../../../Tenancy/FacilityModules";
 import logger from "../../../../hooks/logger";
+import { criticalHoldApplies } from "../../../operations/CriticalActionService";
 
 import { isSmsActive } from '../SmsActivation';
 
@@ -109,7 +110,8 @@ export class PrimeEventsSMSDataSource {
           if (!data || !event) return;
           const parsedContent = await this.parsedEventTemplate(tenantId, data, event.content);
           let phonee164 = '';
-          if ('phone' in data && data.phone) phonee164 = String(data.phone).replace(/^\+/, '');
+          if ('contactpointer' in data && data.contactpointer === 'relative' && data.relativecontactnumber) phonee164 = String(data.relativecontactnumber).replace(/^\+/, '');
+          else if ('phone' in data && data.phone) phonee164 = String(data.phone).replace(/^\+/, '');
           else if ('phonenumber' in data && data.phonenumber) phonee164 = String(data.phonenumber).replace(/^\+/, '');
           else if ('mobile' in data && data.mobile) phonee164 = String(data.mobile).replace(/^\+/, '');
           else if ('mobile_number' in data && data.mobile_number) phonee164 = String(data.mobile_number).replace(/^\+/, '');
@@ -129,6 +131,48 @@ export class PrimeEventsSMSDataSource {
           else if ('mobile' in data && data.mobile) phonee164 = String(data.mobile).replace(/^\+/, '');
           else if ('mobile_number' in data && data.mobile_number) phonee164 = String(data.mobile_number).replace(/^\+/, '');
           return await this.sendSMSMessage(parsedContent as string, phonee164, 'BIRTHDAY_SMS', patientid, true, employeeId);
+     }
+
+     async patientHolidayGreetingEvent(tenantId: number, patientid: number, employeeId: number): Promise<{ status: boolean | string } | undefined> {
+          const isActive = await this.isEventActive('HOLIDAY_GREETING_SMS');
+          if (!isActive) return;
+          const data = await new Registration().getPatientBasicData(tenantId, patientid);
+          const event = await this.repo.findByCode('HOLIDAY_GREETING_SMS');
+          if (!data || !event) return;
+          const parsedContent = await this.parsedEventTemplate(tenantId, data, event.content);
+          let phone = '';
+          if ('contactpointer' in data && data.contactpointer === 'relative' && 'relativecontactnumber' in data && data.relativecontactnumber) {
+               phone = String(data.relativecontactnumber);
+          } else if ('phone' in data && data.phone) phone = String(data.phone);
+          else if ('phonenumber' in data && data.phonenumber) phone = String(data.phonenumber);
+          else if ('mobile' in data && data.mobile) phone = String(data.mobile);
+          else if ('mobile_number' in data && data.mobile_number) phone = String(data.mobile_number);
+          return await this.sendSMSMessage(parsedContent as string, phone.replace(/^\+/, ''), 'HOLIDAY_GREETING_SMS', patientid, true, employeeId);
+     }
+
+     async criticalValuesEvent(tenantId: number, ascensionid: number, employeeId: number): Promise<{ status: boolean | string } | undefined> {
+          const isActive = await this.isEventActive('CRITICAL_VALUES_SMS');
+          if (!isActive) return;
+          const connection = await KnexConnection(tenantId);
+          const result = await connection('test_ascension as ta')
+               .innerJoin('billing as b', 'b.billingid', 'ta.billingid')
+               .innerJoin('new_patients as p', 'p.patientid', 'b.patientid')
+               .innerJoin('dbotestresultapproval as a', 'a.ascensionid', 'ta.id')
+               .where('ta.id', ascensionid)
+               .whereNotNull('ta.resultEntryEnd')
+               .where({ 'a.isapproved': 1, 'a.requires_revalidation': 0 })
+               .first('ta.id', 'p.*');
+          const criticalEvents = await connection('lab_critical_events')
+               .where({ ascensionid })
+               .select('ascensionid', 'resolved_at', 'policy_snapshot');
+          if (!result || !criticalEvents.length || criticalEvents.some(event => criticalHoldApplies(event, 'release'))) return;
+          const event = await this.repo.findByCode('CRITICAL_VALUES_SMS');
+          if (!event) return;
+          const parsedContent = await this.parsedEventTemplate(tenantId, result, event.content);
+          const phone = result.contactpointer === 'relative' && result.relativecontactnumber
+               ? String(result.relativecontactnumber)
+               : String(result.mobile_number || result.phone || result.phonenumber || result.mobile || '');
+          return await this.sendSMSMessage(parsedContent as string, phone.replace(/^\+/, ''), 'CRITICAL_VALUES_SMS', ascensionid, true, employeeId);
      }
 
 

@@ -1,11 +1,14 @@
 import knex from 'knex';
 import { expect, it, vi } from 'vitest';
 import KnexConnection from '../../database/KnexConnections';
+import { PrimeEventsSMSDataSource } from '../application/sms/events/PrimeEventsDataSource';
 import Registration from './registration';
 
+const mocks = vi.hoisted(() => ({ publish: vi.fn() }));
 vi.mock('../../database/KnexConnections', () => ({ default: vi.fn() }));
 vi.mock('../../database/appLevelTriggers', () => ({ applyNewPatientAfterInsert: vi.fn() }));
-vi.mock('../application/in-app-notifications/InAppNotificationService', () => ({ InAppNotificationService: {} }));
+vi.mock('../../middleware/authority', () => ({ getAuthUser: (request: any) => request.authUser }));
+vi.mock('../application/in-app-notifications/InAppNotificationService', () => ({ InAppNotificationService: { publish: mocks.publish } }));
 vi.mock('../application/notifications/services/NotificationDispatcher', () => ({ NotificationDispatcher: {} }));
 
 it('saves an existing patient without optional fields and preserves omitted data', async () => {
@@ -65,5 +68,20 @@ it('rejects taking another patient’s primary number on an edit', async () => {
      } finally {
           vi.restoreAllMocks();
           await db.destroy();
+     }
+});
+
+it('queues the patient registration SMS after the patient has been saved', async () => {
+     mocks.publish.mockResolvedValue(undefined);
+     vi.spyOn(Registration, 'addPersonalInformation').mockResolvedValue({ patientid: 77 });
+     const smsEvent = vi.spyOn(PrimeEventsSMSDataSource.prototype, 'patientRegistrationEvent').mockResolvedValue({ status: 'success' });
+     const request = { authUser: { employeeid: 12 }, body: { firstname: 'Example', lastname: 'Patient' } } as any;
+     const response: any = { status: vi.fn().mockReturnThis(), send: vi.fn().mockReturnThis() };
+     try {
+          await Registration.addNewPatient(3, request, response);
+          expect(response.send).toHaveBeenCalledWith(expect.objectContaining({ status: 'success', patientid: 77 }));
+          expect(smsEvent).toHaveBeenCalledWith(3, 77, 12);
+     } finally {
+          vi.restoreAllMocks();
      }
 });
