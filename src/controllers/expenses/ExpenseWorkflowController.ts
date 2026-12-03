@@ -1,8 +1,21 @@
 import { Request, Response } from 'express';
 import { getAuthUser } from '../../middleware/authority';
 import { ExpenseWorkflowService } from '../../models/Expenses/ExpenseWorkflowService';
+import logger from '../../hooks/logger';
 
 export class ExpenseWorkflowController {
+     static async cancel(request: Request, response: Response): Promise<void> {
+          try {
+               const actor = getAuthUser(request)!;
+               await new ExpenseWorkflowService(actor.tenantId).cancel(actor, Number(request.params.expenseId), request.body?.reason);
+               response.json({ success: true });
+          } catch (error: any) {
+               const status = Number(error.statusCode) || 500;
+               if (status >= 500) logger.error('Unable to cancel expense', { error: error.message });
+               response.status(status).json({ success: false, message: status >= 500 ? 'Unable to cancel the expense. Please retry or contact support.' : error.message });
+          }
+     }
+
      static async history(request: Request, response: Response): Promise<void> {
           try {
                const actor = getAuthUser(request)!;

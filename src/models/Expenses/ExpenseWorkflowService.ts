@@ -29,6 +29,72 @@ interface ExpenseWorkflowDependencies {
 export class ExpenseWorkflowService {
      constructor(private readonly tenantId: number, private readonly dependencies: ExpenseWorkflowDependencies = {}) { }
 
+     async cancel(actor: AuthUser, expenseId: number, inputReason: unknown): Promise<void> {
+          const fail = (message: string, statusCode: number): never => { throw Object.assign(new Error(message), { statusCode }); };
+          if (!Number.isSafeInteger(expenseId) || expenseId <= 0) return fail('A valid expense is required', 400);
+          const reason = typeof inputReason === 'string' ? inputReason.trim() : '';
+          if (reason.length < 3 || reason.length > 1000) return fail('Enter a cancellation reason between 3 and 1000 characters', 400);
+          const connection = await (this.dependencies.connectionFactory?.() || KnexConnection(this.tenantId));
+          await connection.transaction(async (trx: any) => {
+               const expense = await trx('expensesrecord').where({ id: expenseId }).forUpdate().first();
+               if (!expense) return fail('Expense not found', 404);
+               if (actor.branch == null || Number(expense.branchid) !== Number(actor.branch)) return fail('Expense is outside your branch', 403);
+               const authority = this.dependencies.authorityFactory?.() || new AuthorityService(this.tenantId);
+               const decision = await authority.can(actor.employeeid, 'expense.cancel', null, Number(expense.branchid));
+               if (!decision.allowed) return fail(decision.reason, 403);
+               const fromStatus = this.statusOf(expense);
+               if (!['draft', 'pending_approval', 'rejected'].includes(fromStatus) || ![0, 2].includes(Number(expense.approved))) return fail('Only draft, pending or rejected expenses can be cancelled', 409);
+               if (Number(expense.isassociatedservice) === 1) return fail('This expense is linked to a service. Resolve it in the source workflow instead.', 409);
+               if (await trx('invoice_expenses').where({ expense_id: expenseId }).first() || await trx('expense_payments').where({ expense_id: expenseId }).first()) {
+                    return fail('This expense has an invoice or payment. Resolve it in the source workflow instead.', 409);
+               }
+               for (const table of ['commission_batch_payments', 'inv_supplier_payments', 'payroll_periods']) {
+                    if (await trx.schema.hasTable(table) && await trx.schema.hasColumn(table, 'expense_id') && await trx(table).where({ expense_id: expenseId }).first()) {
+                         return fail('This expense is linked to another workflow. Resolve it in the source workflow instead.', 409);
+                    }
+               }
+               const guard = new FinancialFinalizationGuard(this.tenantId, trx);
+               await guard.assertRecordMutable('expensesrecord', expenseId);
+               await guard.assertDateOpen(Number(expense.branchid), expense.date);
+               const now = new Date();
+               const version = Number(expense.workflow_version || 1) + 1;
+               await trx('expensesrecord').where({ id: expenseId }).update({ workflow_status: 'cancelled', workflow_version: version, cancelled_by: actor.employeeid, cancelled_at: now, cancellation_reason: reason });
+               await trx('expense_approval_actions').insert({
+                    expense_id: expenseId, action: 'cancelled', from_status: fromStatus, to_status: 'cancelled',
+                    actor_employeeid: actor.employeeid, actor_branchid: actor.branch, amount: Number(expense.amount), reason,
+                    authority_delegation_id: decision.delegationId, authority_source: decision.source,
+                    workflow_version: version, metadata: JSON.stringify({ role: actor.role, tenantId: actor.tenantId }), created_at: now,
+               });
+          });
+     }
+
+     async submit(actor: AuthUser, expenseId: number): Promise<void> {
+          if (!Number.isSafeInteger(expenseId) || expenseId <= 0) throw new Error('A valid expense is required');
+          const connection = await (this.dependencies.connectionFactory?.() || KnexConnection(this.tenantId));
+          await connection.transaction(async (trx: any) => {
+               const expense = await trx('expensesrecord').where({ id: expenseId }).forUpdate().first();
+               if (!expense) throw new Error('Expense not found');
+               if (actor.branch == null || Number(expense.branchid) !== Number(actor.branch)) throw new Error('Expense is outside your branch');
+               if (this.statusOf(expense) !== 'draft' || Number(expense.approved) !== 0) throw new Error('Only draft expenses can be submitted');
+               if (!String(expense.name || '').trim() || !Number.isFinite(Number(expense.amount)) || Number(expense.amount) <= 0 || !Number.isSafeInteger(Number(expense.category)) || Number(expense.category) <= 0 || !Number.isSafeInteger(Number(expense.merchant)) || Number(expense.merchant) <= 0 || !expense.date || !Number.isFinite(new Date(expense.date).getTime())) throw new Error('The draft needs a name, positive amount, category, merchant and valid date before submission');
+               const authority = this.dependencies.authorityFactory?.() || new AuthorityService(this.tenantId);
+               const decision = await authority.can(actor.employeeid, 'expense.submit', null, Number(expense.branchid));
+               if (!decision.allowed) throw new Error(decision.reason);
+               const guard = new FinancialFinalizationGuard(this.tenantId, trx);
+               await guard.assertRecordMutable('expensesrecord', expenseId);
+               await guard.assertDateOpen(Number(expense.branchid), expense.date);
+               const now = new Date();
+               const version = Number(expense.workflow_version || 1) + 1;
+               await trx('expensesrecord').where({ id: expenseId }).update({ workflow_status: 'pending_approval', workflow_version: version, submitted_by: actor.employeeid, submitted_at: now });
+               await trx('expense_approval_actions').insert({
+                    expense_id: expenseId, action: 'submitted', from_status: 'draft', to_status: 'pending_approval',
+                    actor_employeeid: actor.employeeid, actor_branchid: actor.branch, amount: Number(expense.amount),
+                    authority_delegation_id: decision.delegationId, authority_source: decision.source,
+                    workflow_version: version, metadata: JSON.stringify({ role: actor.role, tenantId: actor.tenantId }), created_at: now,
+               });
+          });
+     }
+
      async decide(actor: AuthUser, decisions: ExpenseDecisionInput[]): Promise<ExpenseDecisionResult[]> {
           if (!decisions.length) throw new Error('At least one expense decision is required');
           if (decisions.length > 200) throw new Error('Maximum 200 expense decisions can be processed at once');
@@ -51,6 +117,7 @@ export class ExpenseWorkflowService {
                for (const decision of decisions) {
                     const expense = rowsById.get(Number(decision.expenseid));
                     if (!expense) throw new Error(`Expense ${decision.expenseid} was not found`);
+                    if (actor.branch == null || Number(expense.branchid) !== Number(actor.branch)) throw new Error('Expense is outside your branch');
                     const finalizationGuard = new FinancialFinalizationGuard(this.tenantId, trx);
                     await finalizationGuard.assertRecordMutable('expensesrecord', expense.id);
                     await finalizationGuard.assertDateOpen(Number(expense.branchid), expense.date);
@@ -62,11 +129,11 @@ export class ExpenseWorkflowService {
 
                     const amount = Number(expense.amount);
                     const branchid = Number(expense.branchid);
-                    const authorityDecision = await authority.can(actor.employeeid, 'expense.approve', amount, branchid);
+                    const authorityDecision = await authority.can(actor.employeeid, decision.status === 'approved' ? 'expense.approve' : 'expense.reject', amount, branchid);
                     if (!authorityDecision.allowed) throw new Error(authorityDecision.reason);
 
                     const settings = await this.getControls(trx, branchid);
-                    if (Number(expense.employeeid) === actor.employeeid && !settings.allowSelfApproval) {
+                    if (Number(expense.submitted_by ?? expense.employeeid) === actor.employeeid && !settings.allowSelfApproval) {
                          const override = settings.allowApprovalOverride
                               ? await authority.can(actor.employeeid, 'expense.override_approval', amount, branchid)
                               : { allowed: false };

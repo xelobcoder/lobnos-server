@@ -381,7 +381,7 @@ export class ExpenseAnalyticsQueries {
            SELECT expense_id, SUM(amount) AS paid FROM expense_payments
            WHERE status = 'Paid' AND COALESCE(is_reversed, 0) = 0 GROUP BY expense_id
       ) payments ON payments.expense_id = er.id
-      WHERE DATE(er.date) BETWEEN ? AND ? GROUP BY payment_status
+      WHERE DATE(er.date) BETWEEN ? AND ? AND COALESCE(er.workflow_status, '') <> 'cancelled' GROUP BY payment_status
       ORDER BY total_amount DESC
     `, [startDate, endDate]);
   }
@@ -395,6 +395,7 @@ export class ExpenseAnalyticsQueries {
         COALESCE(AVG(amount), 0) AS rejected_avg_amount
       FROM expensesrecord
       WHERE approved = 2
+        AND COALESCE(workflow_status, '') <> 'cancelled'
         AND DATE(date) BETWEEN ? AND ?
         ${branchid ? 'AND branchid = ?' : ''}
     `, branchid ? [startDate, endDate, branchid] : [startDate, endDate]);
@@ -411,6 +412,7 @@ export class ExpenseAnalyticsQueries {
         COALESCE(AVG(amount), 0) AS rejected_avg_amount
       FROM expensesrecord
       WHERE approved = 2
+        AND COALESCE(workflow_status, '') <> 'cancelled'
         AND DATE(date) BETWEEN ? AND ?
         ${branchid ? 'AND branchid = ?' : ''}
       GROUP BY YEAR(date), MONTH(date)
@@ -445,7 +447,7 @@ export class ExpenseAnalyticsQueries {
       LEFT JOIN roles r ON er.employeeid = r.employeeid
       LEFT JOIN roles rr ON er.approvedby = rr.employeeid
       LEFT JOIN branch b ON er.branchid = b.branchid
-      WHERE er.approved = 2
+      WHERE er.approved = 2 AND COALESCE(er.workflow_status, '') <> 'cancelled'
         AND YEAR(er.date) = ?
         AND MONTH(er.date) = ?
         ${branchid ? 'AND er.branchid = ?' : ''}

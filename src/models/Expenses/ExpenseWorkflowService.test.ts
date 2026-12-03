@@ -100,6 +100,21 @@ function service(options: {
 }
 
 describe('ExpenseWorkflowService', () => {
+     it('submits a valid draft with its delegated authority and audit record', async () => {
+          const test = service({ rows: [expense({ workflow_status: 'draft', name: 'Supplies', category: 1, merchant: 2 })] });
+          await test.workflow.submit(actor, 10);
+          expect(test.can).toHaveBeenCalledWith(22, 'expense.submit', null, 4);
+          expect(test.store.rows[0]).toMatchObject({ workflow_status: 'pending_approval', submitted_by: 22, workflow_version: 2 });
+          expect(test.store.actions[0]).toMatchObject({ action: 'submitted', authority_delegation_id: 7 });
+     });
+
+     it('does not submit drafts without the delegated authority', async () => {
+          const test = service({ rows: [expense({ workflow_status: 'draft', name: 'Supplies', category: 1, merchant: 2 })], can: () => ({ allowed: false, reason: 'Submit authority required' }) });
+          await expect(test.workflow.submit(actor, 10)).rejects.toThrow('Submit authority required');
+          expect(test.store.rows[0].workflow_status).toBe('draft');
+          expect(test.store.actions).toEqual([]);
+     });
+
      it('uses the authenticated actor and preserves decimal amounts', async () => {
           const test = service();
 
@@ -118,6 +133,12 @@ describe('ExpenseWorkflowService', () => {
           expect(test.store.rows[0]).toMatchObject({ approved: 0, workflow_status: 'pending_approval', workflow_version: 1 });
           expect(test.store.actions).toEqual([]);
           expect(test.store.accruals).toEqual([]);
+     });
+
+     it('treats the actual resubmitter, not only the original creator, as the submitter', async () => {
+          const test = service({ rows: [expense({ employeeid: 11, submitted_by: 22 })] });
+          await expect(test.workflow.decide(actor, [{ expenseid: 10, status: 'approved' }])).rejects.toThrow('own expense');
+          expect(test.store.actions).toEqual([]);
      });
 
      it('allows self-approval when the branch control enables it', async () => {
@@ -163,7 +184,7 @@ describe('ExpenseWorkflowService', () => {
      });
 
      it('enforces branch-scoped authority decisions', async () => {
-          const test = service({ can: (_employeeid, _permission, _amount, branchid) => ({ allowed: branchid === 4, reason: 'Branch not allowed', delegationId: 3, source: 'denied' }), rows: [expense({ branchid: 8 })] });
+          const test = service({ can: (_employeeid, _permission, _amount, branchid) => ({ allowed: branchid === 8, reason: 'Branch not allowed', delegationId: 3, source: 'denied' }) });
 
           await expect(test.workflow.decide(actor, [{ expenseid: 10, status: 'approved' }])).rejects.toThrow('Branch not allowed');
      });
@@ -182,7 +203,20 @@ describe('ExpenseWorkflowService', () => {
 
           expect(test.store.rows[0]).toMatchObject({ approved: 2, rejected_by: 22, rejectionmessage: 'Receipt is missing', workflow_status: 'rejected' });
           expect(test.store.actions[0]).toMatchObject({ action: 'rejected', reason: 'Receipt is missing' });
+          expect(test.can).toHaveBeenCalledWith(22, 'expense.reject', 150.25, 4);
           expect(test.enqueue).not.toHaveBeenCalled();
+     });
+
+     it('does not allow approval authority to substitute for rejection authority', async () => {
+          const test = service({ can: (_id, permission) => ({ allowed: permission === 'expense.approve', reason: 'No reject authority', delegationId: null, source: 'denied' }) });
+          await expect(test.workflow.decide(actor, [{ expenseid: 10, status: 'rejected', information: 'Missing receipt' }])).rejects.toThrow('No reject authority');
+          expect(test.store.actions).toEqual([]);
+     });
+
+     it('rejects a decision outside the authenticated branch even with authority', async () => {
+          const test = service({ rows: [expense({ branchid: 8 })] });
+          await expect(test.workflow.decide(actor, [{ expenseid: 10, status: 'approved' }])).rejects.toThrow('outside your branch');
+          expect(test.can).not.toHaveBeenCalled();
      });
 
      it('rolls back approval and audit action when accounting enqueue fails', async () => {

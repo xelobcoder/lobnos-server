@@ -3,9 +3,10 @@ import { mkdtemp, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 vi.mock('../../database/KnexConnections', () => ({ default: vi.fn() }));
-vi.mock('../../accountingModule/services/AuthorityService', () => ({ AuthorityService: class { can = vi.fn().mockResolvedValue({ allowed: false }); } }));
+const authority = vi.hoisted(() => ({ can: vi.fn() }));
+vi.mock('../../accountingModule/services/AuthorityService', () => ({ AuthorityService: class { can = authority.can; } }));
 import KnexConnection from '../../database/KnexConnections';
-import { ExpenseReceiptService, receiptExpenseId, receiptExtension } from './ExpenseReceiptService';
+import { assertExpenseAuditAccess, ExpenseReceiptService, receiptExpenseId, receiptExtension } from './ExpenseReceiptService';
 
 let directory: string;
 const actor: any = { employeeid: 7, branch: 4, tenantId: 1, role: 'scientist' };
@@ -14,6 +15,7 @@ beforeEach(async () => {
      directory = await mkdtemp(path.join(tmpdir(), 'expense-receipts-'));
      vi.spyOn(process, 'cwd').mockReturnValue(directory);
      expense = { id: 10, employeeid: 7, branchid: 4, approved: 0, workflow_status: 'pending_approval' };
+     authority.can.mockReset().mockResolvedValue({ allowed: false });
      vi.mocked(KnexConnection).mockResolvedValue((() => ({ where: ({ id }: any) => ({ first: async () => id === expense.id ? expense : undefined }) })) as any);
 });
 afterEach(async () => { vi.restoreAllMocks(); await rm(directory, { recursive: true, force: true }); });
@@ -48,5 +50,17 @@ describe('expense receipt ownership and file boundary', () => {
           expense.approved = 0; expense.workflow_status = 'pending_approval';
           await service.remove([filename]);
           expect(await service.list(10)).toEqual([]);
+     });
+     it('allows delegated viewing without permitting receipt changes or audit access', async () => {
+          const [filename] = await new ExpenseReceiptService(actor).upload(10, [{ buffer: Buffer.from('%PDF-1.7') }]);
+          authority.can.mockImplementation(async (_id, permission) => ({ allowed: permission === 'expense.view' }));
+          const viewer = { ...actor, employeeid: 8 };
+          const service = new ExpenseReceiptService(viewer);
+          expect(await service.list(10)).toEqual([filename]);
+          expect(await service.download(filename)).toEqual(Buffer.from('%PDF-1.7'));
+          await expect(service.upload(10, [{ buffer: Buffer.from('%PDF-1.7') }])).rejects.toThrow('cannot change');
+          await expect(service.remove([filename])).rejects.toThrow('cannot change');
+          await expect(assertExpenseAuditAccess(viewer, 10)).rejects.toThrow('cannot view');
+          await expect(new ExpenseReceiptService({ ...viewer, branch: 5 }).list(10)).rejects.toThrow('branch');
      });
 });

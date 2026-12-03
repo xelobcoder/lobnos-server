@@ -37,6 +37,7 @@ import { ExpenseNextActions } from './ExpenseNextActions';
 import { bindExpenseIdentity } from '../../middleware/expenseIdentity';
 import { createExpenseMerchant, updateExpenseMerchant, getAllExpenseMerchants } from './ExpenseMerchantController';
 import { requireExpenseAnalyticsAccess } from '../../middleware/expenseAnalyticsAccess';
+import { ExpenseWorkflowService } from '../../models/Expenses/ExpenseWorkflowService';
 
 const router = express.Router();
 router.use('/api/v1/expenses/analytics', requireExpenseAnalyticsAccess);
@@ -54,6 +55,16 @@ router.get("/api/v1/expenses/records", getExpensesRecord);
 router.get('/api/v1/expenses/audit/:expenseId', handleOverLoad(getExpenseLog))
 router.get('/api/v1/expenses/:expenseId/workflow-history', checkTokenExists, ExpenseWorkflowController.history);
 router.get('/api/v1/expenses/:expenseId/next-actions', checkTokenExists, ExpenseNextActions);
+router.post('/api/v1/expenses/:expenseId/cancel', checkTokenExists, ExpenseWorkflowController.cancel);
+router.post('/api/v1/expenses/:expenseId/submit', checkTokenExists, async (req, res) => {
+  try {
+    await new ExpenseWorkflowService(getAuthUser(req)!.tenantId).submit(getAuthUser(req)!, Number(req.params.expenseId));
+    res.json({ success: true });
+  } catch (error: any) {
+    const message = error.message || 'Unable to submit expense';
+    res.status(/not found/i.test(message) ? 404 : /authority|delegated|branch/i.test(message) ? 403 : 400).json({ success: false, message });
+  }
+});
 router.get('/api/v1/expenses/workflow/controls', checkTokenExists, requireAuthority('expense.configure'), ExpenseWorkflowController.controls);
 router.put('/api/v1/expenses/workflow/controls', checkTokenExists, requireAuthority('expense.configure'), ExpenseWorkflowController.updateControls);
 router.get("/api/v1/expenses/record/single", getSingleExpense);

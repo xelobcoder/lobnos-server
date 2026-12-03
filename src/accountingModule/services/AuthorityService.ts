@@ -13,6 +13,7 @@ const OWNER_ROLES = ['admin', 'super_admin', 'super-admin'];
 const AMOUNT_BOUND_PERMISSIONS: AuthorityPermission[] = ['expense.approve', 'expense.pay', 'purchase_order.pay'];
 export const EXPLICIT_BRANCH_SCOPED_PERMISSIONS: AuthorityPermission[] = [
      'expense.pay',
+     'expense.reverse',
      'expense.override_approval',
      'expense.override_sod',
      'accounting.daily_close.submit',
@@ -58,7 +59,7 @@ export class AuthorityService implements IAuthorityService {
           const delegation = delegations[0];
 
           if (!delegation) {
-               if (roleAllowed(role, OWNER_ROLES) && !EXPLICIT_BRANCH_SCOPED_PERMISSIONS.includes(permission)) {
+               if (roleAllowed(role, OWNER_ROLES) && (!EXPLICIT_BRANCH_SCOPED_PERMISSIONS.includes(permission) || permission === 'expense.reverse')) {
                     return { allowed: true, reason: 'Granted by role', delegationId: null, source: 'role' };
                }
                return {
@@ -77,6 +78,9 @@ export class AuthorityService implements IAuthorityService {
                return { allowed: false, reason: 'This payment delegation has no branch assigned. Edit it, select the expense branch, and save it again.', delegationId: delegation.id, source: 'denied' };
           }
 
+          if (delegation.branchid !== null && (branchid === null || branchid === undefined)) {
+               return { allowed: false, reason: 'A branch is required to check this delegated authority', delegationId: delegation.id, source: 'denied' };
+          }
           if (delegation.branchid !== null && branchid !== null && branchid !== undefined && Number(delegation.branchid) !== Number(branchid)) {
                return {
                     allowed: false,
@@ -87,6 +91,7 @@ export class AuthorityService implements IAuthorityService {
           }
 
           if (AMOUNT_BOUND_PERMISSIONS.includes(permission)) {
+               if (amount === null || amount === undefined) return { allowed: false, reason: 'A valid amount is required for this authority check', delegationId: delegation.id, source: 'denied' };
                const value = Number(amount);
                const min = delegation.min_amount === null ? null : Number(delegation.min_amount);
                const max = delegation.max_amount === null ? null : Number(delegation.max_amount);
@@ -139,6 +144,21 @@ export class AuthorityService implements IAuthorityService {
                });
                return trx('authority_delegations').where({ id }).first();
           });
+     }
+
+     async canPayUpTo(employeeid: number, outstanding: number, branchid: number): Promise<AuthorityDecision> {
+          if (!Number.isFinite(outstanding) || outstanding < 0.01) return { allowed: false, reason: 'There is no outstanding amount to pay', delegationId: null, source: 'denied' };
+          const full = await this.can(employeeid, 'expense.pay', outstanding, branchid);
+          if (full.allowed) return full;
+          const grants = await this.listForEmployee(employeeid);
+          for (const grant of grants) {
+               if (grant.permission !== 'expense.pay' || !grant.is_active) continue;
+               const minimum = grant.min_amount == null ? 0.01 : Math.max(0.01, Number(grant.min_amount));
+               if (!Number.isFinite(minimum) || minimum > outstanding) continue;
+               const partial = await this.can(employeeid, 'expense.pay', minimum, branchid);
+               if (partial.allowed) return partial;
+          }
+          return full;
      }
 
      async revise(id: number, input: Pick<GrantDelegationInput, 'minAmount' | 'maxAmount' | 'branchid' | 'expiresAt' | 'notes' | 'grantedBy'>): Promise<AuthorityDelegation> {

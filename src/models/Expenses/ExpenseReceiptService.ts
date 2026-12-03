@@ -20,12 +20,34 @@ export function receiptExpenseId(filename: string): number {
 }
 export async function assertExpenseAccess(actor: AuthUser, expenseId: number, db?: any) {
      if (!Number.isSafeInteger(expenseId) || expenseId <= 0) return fail('A valid expense is required');
+     if (actor.branch == null) return fail('Select an operating branch to access this expense', 403);
      const connection = db || await KnexConnection(actor.tenantId);
      const expense = await connection('expensesrecord').where({ id: expenseId }).first();
      if (!expense || actor.branch != null && Number(expense.branchid) !== Number(actor.branch)) return fail('Expense not found in your branch', 404);
      if (Number(expense.employeeid) !== Number(actor.employeeid)) {
-          const permission = await new AuthorityService(actor.tenantId).can(actor.employeeid, 'expense.view_audit', null, Number(expense.branchid));
-          if (!permission.allowed) return fail('You cannot access this expense', 403);
+          const authority = new AuthorityService(actor.tenantId);
+          const view = await authority.can(actor.employeeid, 'expense.view', null, Number(expense.branchid));
+          if (!view.allowed) {
+               const audit = await authority.can(actor.employeeid, 'expense.view_audit', null, Number(expense.branchid));
+               if (!audit.allowed) return fail('You cannot access this expense', 403);
+          }
+     }
+     return expense;
+}
+export async function assertExpenseReceiptEditAccess(actor: AuthUser, expenseId: number) {
+     const expense = await assertExpenseAccess(actor, expenseId);
+     if (Number(expense.employeeid) !== Number(actor.employeeid)) {
+          const edit = await new AuthorityService(actor.tenantId).can(actor.employeeid, 'expense.edit', null, Number(expense.branchid));
+          if (!edit.allowed) return fail('You cannot change receipts for this expense', 403);
+     }
+     if (!['draft', 'pending_approval', 'rejected'].includes(String(expense.workflow_status || (Number(expense.approved) === 0 ? 'pending_approval' : 'approved')))) return fail('Receipts for approved or cancelled expenses must be retained', 409);
+     return expense;
+}
+export async function assertExpenseAuditAccess(actor: AuthUser, expenseId: number) {
+     const expense = await assertExpenseAccess(actor, expenseId);
+     if (Number(expense.employeeid) !== Number(actor.employeeid)) {
+          const audit = await new AuthorityService(actor.tenantId).can(actor.employeeid, 'expense.view_audit', null, Number(expense.branchid));
+          if (!audit.allowed) return fail('You cannot view this expense audit', 403);
      }
      return expense;
 }
@@ -37,7 +59,7 @@ export class ExpenseReceiptService {
           return listTenantReceipts(this.actor.tenantId, expenseId);
      }
      async upload(expenseId: number, files: { buffer: Buffer }[]) {
-          await assertExpenseAccess(this.actor, expenseId);
+          await assertExpenseReceiptEditAccess(this.actor, expenseId);
           if (!files.length || files.length > 10) return fail('Choose between 1 and 10 receipts');
           const records = files.map(file => {
                if (!file.buffer.length || file.buffer.length > 5 * 1024 * 1024) return fail('Each receipt must be between 1 byte and 5 MB');
@@ -57,8 +79,7 @@ export class ExpenseReceiptService {
      async remove(filenames: string[]) {
           if (!Array.isArray(filenames) || !filenames.length || filenames.length > 10) return fail('Choose between 1 and 10 receipts');
           for (const name of filenames) {
-               const expense = await assertExpenseAccess(this.actor, receiptExpenseId(name));
-               if (!['draft', 'pending_approval', 'rejected'].includes(String(expense.workflow_status || (Number(expense.approved) === 0 ? 'pending_approval' : 'approved')))) return fail('Receipts for approved expenses must be retained', 409);
+               await assertExpenseReceiptEditAccess(this.actor, receiptExpenseId(name));
           }
           for (const name of new Set(filenames)) await unlink(path.join(this.directory(), name));
      }

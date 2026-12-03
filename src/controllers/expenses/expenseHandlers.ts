@@ -41,7 +41,7 @@ import { getAuthUser } from "../../middleware/authority";
 import { roleAllowed } from "../../middleware/roles";
 import { ExpenseDecisionInput, ExpenseWorkflowService } from "../../models/Expenses/ExpenseWorkflowService";
 import { ExpensePaymentWorkflowService } from "../../models/Expenses/ExpensePaymentWorkflowService";
-import { assertExpenseAccess, ExpenseReceiptService } from '../../models/Expenses/ExpenseReceiptService';
+import { assertExpenseAccess, assertExpenseAuditAccess, ExpenseReceiptService } from '../../models/Expenses/ExpenseReceiptService';
 
 type ExpenseQueryType = {
 	employeeid: number;
@@ -79,7 +79,7 @@ export const createExpenses = async (req: Request, res: Response) => {
 			res.send(result);
 		} else if (typeof requestBody === 'object' && requestBody !== null) {
 			const expenseId = await expensesInstance.generateNewExpense({ ...requestBody, employeeid: actor.employeeid, branchid: actor.branch });
-			res.send({ status: expenseId, expenseId, workflowStatus: 'pending_approval' });
+			res.send({ status: expenseId, expenseId, workflowStatus: (requestBody.save_as_draft ?? requestBody.saveAsDraft) ? 'draft' : 'pending_approval' });
 		} else {
 			return customError("Invalid request body. Expected expense object or array of expenses", 400, res);
 		}
@@ -205,14 +205,14 @@ export const getSingleExpense = async (req: Request, res: Response) => {
 
 export const getExpenseLog = async (request: Request<{ expenseId: string }, {}, {}, { tenantId: string }>, response: Response) => {
 	try {
-		await assertExpenseAccess(getAuthUser(request)!, Number(request.params.expenseId));
+		await assertExpenseAuditAccess(getAuthUser(request)!, Number(request.params.expenseId));
 		const { tenantId } = request.query;
 		const pTenantId = parseInt(tenantId.toString());
 		const expenseId = parseInt(request.params.expenseId.toString());
 		const audits = await new ExpenseAuditLog(pTenantId, expenseId).getExpenseAuditLogInformation();
 		response.send(audits);
-	} catch (err) {
-		responseError(response);
+	} catch (err: any) {
+		customError(err.message || 'Unable to load expense audit', err.statusCode || 500, response);
 	}
 }
 
@@ -803,46 +803,30 @@ export const reverseExpensePayment = async (request: Request, response: Response
 		if (!actor) return customError('Authentication required', 401, response);
 		const tenantId = actor.tenantId, employeeid = actor.employeeid;
 		const { paymentId, reversalReason } = request.body;
+		const parsedPaymentId = Number(paymentId);
+		const branchid = Number(actor.branch);
+		const reason = String(reversalReason || '').trim();
+		if (!Number.isSafeInteger(parsedPaymentId) || parsedPaymentId <= 0) return customError('A valid payment is required', 400, response);
+		if (!Number.isSafeInteger(branchid) || branchid <= 0) return customError('Select a valid operating branch before reversing a payment', 400, response);
+		if (reason.length < 3) return customError('Enter a reversal reason of at least 3 characters', 400, response);
 
-		// Validate required parameters
-		if (!tenantId || !paymentId) {
-			return customError("Missing required parameters: tenantId and paymentId", 400, response);
-		}
-
-		if (!employeeid) {
-			return customError("employeeid is required", 400, response);
-		}
-
-		// Check if user is admin
-		const pTenantId = parseInt(tenantId.toString());
-		const pEmployeeid = parseInt(employeeid.toString());
-
-		const userdata = await new User().getUserRole(pEmployeeid, pTenantId);
-		const role = userdata ? userdata.toLowerCase().trim() : '';
-		const allowedRoles = ['admin'];
-
-		if (!roleAllowed(role, allowedRoles)) {
-			return customError("Only administrators can reverse payments", 403, response);
-		}
-
-		// Get branchid from query or use 0 as default
-		const branchid = request.query.branchid ? parseInt(request.query.branchid.toString()) : 0;
-
+		// Use the authenticated branch, never the caller-supplied query branch, to
+		// identify the expense and to classify payroll-owned payments safely.
 		const paymentRow = await promisifyQuery(
-			pTenantId,
-			`SELECT id, expense_id, invoice_id FROM expense_payments WHERE id = ?`,
-			[parseInt(paymentId.toString())]
+			tenantId,
+			`SELECT ep.id, ep.expense_id, ep.invoice_id
+			 FROM expense_payments ep
+			 JOIN expensesrecord er ON er.id = ep.expense_id
+			 WHERE ep.id = ? AND er.branchid = ?`,
+			[parsedPaymentId, branchid]
 		);
-
 		if (!paymentRow || paymentRow.length === 0) {
-			return customError(`Payment reversal failed: Payment with ID ${paymentId} not found`, 404, response);
+			return customError('Payment was not found in your operating branch', 404, response);
 		}
-
 		const payment = paymentRow[0];
-		if (payment.expense_id) await assertExpenseAccess(actor, Number(payment.expense_id));
-		else return customError('Payment is not linked to a verifiable expense', 409, response);
+		if (!payment.expense_id) return customError('Payment is not linked to a verifiable expense', 409, response);
 		const payrollPeriod = await promisifyQuery(
-			pTenantId,
+			tenantId,
 			`
 				SELECT id
 				FROM payroll_periods
@@ -862,12 +846,17 @@ export const reverseExpensePayment = async (request: Request, response: Response
 		);
 
 		if (payrollPeriod && payrollPeriod.length > 0) {
-			const payrollService = new PayrollReversalService(pTenantId);
+			// Payroll retains its existing administrator-only authority. The ordinary
+			// expense.reverse delegation never grants access to payroll reversals.
+			const userdata = await new User().getUserRole(employeeid, tenantId);
+			const role = userdata ? userdata.toLowerCase().trim() : '';
+			if (!roleAllowed(role, ['admin'])) return customError('Payroll payments must be reversed by an administrator through the payroll reversal workflow', 403, response);
+			const payrollService = new PayrollReversalService(tenantId);
 			const result = await payrollService.reversePayrollPeriod({
 				payroll_period_id: payrollPeriod[0].id,
-				reversed_by: pEmployeeid,
+				reversed_by: employeeid,
 				branchid,
-				reason: reversalReason
+				reason
 			});
 
 			return response.send({
@@ -877,8 +866,8 @@ export const reverseExpensePayment = async (request: Request, response: Response
 			});
 		}
 
-		const invoiceRepo = new ExpenseInvoiceRepo(pEmployeeid, branchid, pTenantId);
-		const result = await invoiceRepo.reversePayment(parseInt(paymentId.toString()), reversalReason);
+		const invoiceRepo = new ExpenseInvoiceRepo(employeeid, branchid, tenantId);
+		const result = await invoiceRepo.reversePayment(parsedPaymentId, reason);
 
 		response.send({
 			status: "success",
@@ -886,13 +875,11 @@ export const reverseExpensePayment = async (request: Request, response: Response
 			message: "Payment reversed successfully"
 		});
 	} catch (err: any) {
-		console.log('Error in reverseExpensePayment:', err);
-
-		if (err.message.includes('not found')) {
-			return customError(`Payment reversal failed: ${err.message}`, 404, response);
-		}
-
-		return customError(`An error occurred while reversing the payment: ${err.message}`, 500, response);
+		const statusCode = Number(err?.statusCode);
+		if (statusCode >= 400 && statusCode < 500) return customError(err.message, statusCode, response);
+		// Avoid leaking SQL/provider messages, which may contain schema or financial data.
+		logger.error('Expense payment reversal failed');
+		return customError('Payment reversal failed. No changes were committed; please retry or contact an administrator.', 500, response);
 	}
 };
 

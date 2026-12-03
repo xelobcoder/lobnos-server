@@ -24,10 +24,10 @@ import { primeTenancyConnector } from '../../models/Tenancy/tenantConnections';
 import { databaseConnectionPool } from '../../database/connection';
 import { configuration } from '../../hooks/configuration';
 import KnexConnection from "../../database/KnexConnections";
-import { roleAllowed } from "../../middleware/roles";
 import { enqueueExpenseAccrual, enqueueExpenseAccrualReversal } from "../../accountingModule/integrations/ExpenseAccounting";
 import { listTenantReceipts } from './ExpenseReceiptService';
 import { FinancialFinalizationGuard } from '../../accountingModule/services/FinancialFinalizationGuard';
+import { AuthorityService } from '../../accountingModule/services/AuthorityService';
 
 export default class Expenses implements IExpenseRepository {
      private employeeid: number;
@@ -161,6 +161,7 @@ export default class Expenses implements IExpenseRepository {
                               error: err.message || 'Unknown error'
                          });
                          await connection.rollback();
+                         results.success = [];
                          return results;
                     }
                }
@@ -194,9 +195,9 @@ export default class Expenses implements IExpenseRepository {
           let values: (number | string)[] = [];
           let hasWhereClause = false;
 
-          const role = record[0]['role'];
-
-          const isAdmin = roleAllowed(role, ['admin', 'manager', 'accountant']);
+          const authority = new AuthorityService(tenantId);
+          const canView = await authority.can(employeeid, 'expense.view', null, branchid);
+          const isAdmin = canView.allowed || (await authority.can(employeeid, 'expense.view_audit', null, branchid)).allowed;
 
           if (!isAdmin) {
                query += ` WHERE er.employeeid = ?`;
@@ -215,13 +216,15 @@ export default class Expenses implements IExpenseRepository {
           if (status === 'approved') {
                addCondition('er.approved = 1');
           } else if (status === 'rejected') {
-               addCondition('er.approved = 2');
+               addCondition("er.approved = 2 AND COALESCE(er.workflow_status, 'rejected') <> 'cancelled'");
           } else if (status === 'pending' || status === 'requested') {
                addCondition("er.approved = 0 AND COALESCE(er.workflow_status, 'pending_approval') = 'pending_approval'");
           } else if (status === 'awaiting_payment') {
                addCondition("er.approved = 1 AND COALESCE((SELECT SUM(ep.amount) FROM expense_payments ep WHERE ep.expense_id = er.id AND ep.status = 'Paid' AND COALESCE(ep.is_reversed, 0) = 0), 0) < er.amount");
           } else if (status === 'paid') {
                addCondition("er.approved = 1 AND COALESCE((SELECT SUM(ep.amount) FROM expense_payments ep WHERE ep.expense_id = er.id AND ep.status = 'Paid' AND COALESCE(ep.is_reversed, 0) = 0), 0) >= er.amount");
+          } else if (status === 'cancelled') {
+               addCondition("er.workflow_status = 'cancelled'");
           }
 
           if (from && to) {
@@ -279,7 +282,11 @@ export default class Expenses implements IExpenseRepository {
                if (!before) return OperationsFailures.unfoundID;
                const status = String(before.workflow_status || (Number(before.approved) === 1 ? 'approved' : Number(before.approved) === 2 ? 'rejected' : 'pending_approval'));
                if (!['draft', 'rejected', 'pending_approval'].includes(status)) return `Cannot edit an expense in ${status.replace(/_/g, ' ')} status.`;
-               if (Number(before.employeeid) !== Number(this.employeeid) || Number(before.branchid) !== Number(this.branchid)) return 'You can only edit your own branch expense.';
+               if (Number(before.branchid) !== Number(this.branchid)) return 'You can only edit expenses in your branch.';
+               if (Number(before.employeeid) !== Number(this.employeeid)) {
+                    const edit = await new AuthorityService(this.tenantId).can(this.employeeid, 'expense.edit', null, this.branchid);
+                    if (!edit.allowed) return edit.reason;
+               }
                const { name, amount, description, merchant, category, date } = expenseData;
                const commission = !trx.schema || await trx.schema.hasTable('commission_batch_payments') ? await trx('commission_batch_payments').where({ expense_id: this.expenseId }).first() : null;
                if (commission && Number(amount) !== Number((Number(commission.total_commission_amount) - Number(commission.waived_amount || 0)).toFixed(2))) return 'A commission request must retain its approved commission obligation; adjust the commission before changing its amount.';
@@ -501,12 +508,15 @@ export default class Expenses implements IExpenseRepository {
 
      async getExpensesByGroup(tenantId: number, groupId: string): Promise<any[]> {
           try {
+               const authority = new AuthorityService(tenantId);
+               const view = await authority.can(this.employeeid, 'expense.view', null, this.branchid);
+               const canView = view.allowed || (await authority.can(this.employeeid, 'expense.view_audit', null, this.branchid)).allowed;
                const query = `
                     SELECT * FROM expensesrecord
-                    WHERE groupId = ?
+                    WHERE groupId = ? AND branchid = ?${canView ? '' : ' AND employeeid = ?'}
                     ORDER BY date DESC
                `;
-               const expenses = await promisifyQuery(tenantId, query, [groupId]);
+               const expenses = await promisifyQuery(tenantId, query, canView ? [groupId, this.branchid] : [groupId, this.branchid, this.employeeid]);
                return expenses;
           } catch (err: any) {
                logger.error(err?.message);

@@ -25,10 +25,12 @@ function createHarness(options: { approvedBy?: number; amount?: number; accountA
           let conditions: Record<string, unknown> = {};
           let nullColumn: string | null = null;
           let aggregateColumn: string | null = null;
+          let activeOnly = false;
           const rows = () => state[table] || [];
-          const matches = (row: any) => Object.entries(conditions).every(([key, value]) => row[key] === value) && (!nullColumn || row[nullColumn] == null);
+          const matches = (row: any) => Object.entries(conditions).every(([key, value]) => row[key] === value) && (!nullColumn || row[nullColumn] == null) && (!activeOnly || row.is_reversed == null || row.is_reversed === false || row.is_reversed === 0);
           const builder: any = {
                where: (values: Record<string, unknown>) => { conditions = { ...conditions, ...values }; return builder; },
+               whereRaw: () => { activeOnly = true; return builder; },
                whereNull: (column: string) => { nullColumn = column; return builder; },
                forUpdate: () => builder,
                sum: (columnExpression: string) => { aggregateColumn = columnExpression.split(' ')[0]; return builder; },
@@ -141,6 +143,11 @@ describe('ExpensePaymentWorkflowService', () => {
           await expect(test.workflow.record(actor, paymentInput({ amount: 501 }))).rejects.toThrow('exceeds');
           expect(test.state.expense_payments).toEqual([]);
           expect(test.state.expense_approval_actions).toEqual([]);
+     });
+     it('counts legacy payments whose reversal flag is null before accepting another payment', async () => {
+          const test = service({ existingPayments: [{ id: 1, expense_id: 10, amount: 400, status: 'Paid', is_reversed: null, idempotency_key: 'old' }] });
+          await expect(test.workflow.record(actor, paymentInput({ amount: 200 }))).rejects.toThrow('exceeds');
+          expect(test.state.expense_payments).toHaveLength(1);
      });
 
      it('returns the existing payment on idempotent retry without inserting another row', async () => {

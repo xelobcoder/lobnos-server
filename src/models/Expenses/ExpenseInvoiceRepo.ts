@@ -7,6 +7,8 @@ import KnexConnection from "../../database/KnexConnections";
 import { reverseControlledCommissionPayment } from '../commissions/CommissionExpenseSettlement';
 import { enqueueExpensePayment, enqueueExpensePaymentReversal } from "../../accountingModule/integrations/ExpenseAccounting";
 import { roleAllowed } from "../../middleware/roles";
+import { AuthorityService } from "../../accountingModule/services/AuthorityService";
+import { FinancialFinalizationGuard } from "../../accountingModule/services/FinancialFinalizationGuard";
 
 export default class ExpenseInvoiceRepo {
      private employeeid: number;
@@ -122,7 +124,7 @@ export default class ExpenseInvoiceRepo {
           }
 
           for (const expenseId of expense_ids) {
-               const expenseQuery = 'SELECT id, employeeid, approved, branchid FROM expensesrecord WHERE id = ?';
+               const expenseQuery = 'SELECT id, employeeid, approved, branchid, amount FROM expensesrecord WHERE id = ?';
                const expense = trx ? await trx.raw(expenseQuery, [expenseId]) : await promisifyQuery(this.tenantId, expenseQuery, [expenseId]);
                const expenseData = trx ? expense[0] : expense;
                if (!expenseData || expenseData.length === 0) {
@@ -130,8 +132,9 @@ export default class ExpenseInvoiceRepo {
                }
                const expenseRecord = trx ? expenseData[0] : expenseData[0];
                if (Number(expenseRecord.branchid) !== Number(this.branchid)) throw new Error(`Expense ${expenseId} is outside your branch`);
-               if (!isAdminOrManager && expenseRecord.employeeid !== this.employeeid) {
-                    throw new Error(`Unauthorized to include expense ${expenseId}`);
+               if (!isAdminOrManager && Number(expenseRecord.employeeid) !== this.employeeid) {
+                    const decision = await new AuthorityService(this.tenantId).can(this.employeeid, 'expense.approve', Number(expenseRecord.amount), this.branchid);
+                    if (!decision.allowed) throw new Error(`Unauthorized to include expense ${expenseId}: ${decision.reason}`);
                }
                if (expenseRecord.approved !== 1) {
                     throw new Error(`Expense ${expenseId} must be approved before it can be invoiced`);
@@ -189,7 +192,8 @@ export default class ExpenseInvoiceRepo {
           }
 
           const role = record[0]['role'];
-          const isAdminOrManager = roleAllowed(role, ['admin', 'manager']);
+          const isAdminOrManager = roleAllowed(role, ['admin', 'manager'])
+               || (await new AuthorityService(this.tenantId).can(this.employeeid, 'expense.view', null, this.branchid)).allowed;
 
           let baseQuery = connection('invoices as i')
                .leftJoin('expense_merchants as em', 'i.merchant_id', 'em.id')
@@ -294,15 +298,16 @@ export default class ExpenseInvoiceRepo {
           }
 
           const role = record[0]['role'];
-          const isAdminOrManager = roleAllowed(role, ['admin', 'manager']);
+          const isAdminOrManager = roleAllowed(role, ['admin', 'manager'])
+               || (await new AuthorityService(this.tenantId).can(this.employeeid, 'expense.view', null, this.branchid)).allowed;
 
           const query = `
             SELECT i.*, em.name as merchant_name
             FROM invoices i
             LEFT JOIN expense_merchants em ON i.merchant_id = em.id
-            WHERE i.id = ?
+            WHERE i.id = ? AND i.branch_id = ?
         `;
-          const invoice = await promisifyQuery(this.tenantId, query, [invoiceId]);
+          const invoice = await promisifyQuery(this.tenantId, query, [invoiceId, this.branchid]);
           if (invoice.length === 0) {
                throw new Error('Invoice not found');
           }
@@ -498,7 +503,8 @@ export default class ExpenseInvoiceRepo {
                throw new Error('User not found');
           }
           const role = record[0]['role'];
-          const isAdminOrManager = roleAllowed(role, ['admin', 'manager']);
+          const isAdminOrManager = roleAllowed(role, ['admin', 'manager'])
+               || (await new AuthorityService(this.tenantId).can(this.employeeid, 'expense.view', null, this.branchid)).allowed;
 
           let query = 'SELECT * FROM expense_payments';
           let values: (number | string)[] = [];
@@ -638,24 +644,22 @@ export default class ExpenseInvoiceRepo {
           const role = record[0]['role'];
           const isAdminOrManager = roleAllowed(role, ['admin', 'manager']);
 
-          const invoiceQuery = 'SELECT id, employee_id, merchant_id FROM invoices WHERE id = ?';
-          const invoice = await promisifyQuery(this.tenantId, invoiceQuery, [invoiceId]);
+          const invoiceQuery = 'SELECT id, employee_id, merchant_id FROM invoices WHERE id = ? AND branch_id = ?';
+          const invoice = await promisifyQuery(this.tenantId, invoiceQuery, [invoiceId, this.branchid]);
           if (invoice.length === 0) {
                throw new Error('Invoice not found');
           }
 
-          if (!isAdminOrManager && invoice[0].employee_id !== this.employeeid) {
-               throw new Error('Unauthorized');
-          }
-
           for (const expenseId of newExpenseIds) {
-               const expenseQuery = 'SELECT id, employeeid, approved FROM expensesrecord WHERE id = ?';
+               const expenseQuery = 'SELECT id, employeeid, approved, branchid, amount FROM expensesrecord WHERE id = ?';
                const expense = await promisifyQuery(this.tenantId, expenseQuery, [expenseId]);
                if (expense.length === 0) {
                     throw new Error(`Expense with ID ${expenseId} not found`);
                }
-               if (!isAdminOrManager && expense[0].employeeid !== this.employeeid) {
-                    throw new Error(`Unauthorized to include expense ${expenseId}`);
+               if (Number(expense[0].branchid) !== Number(this.branchid)) throw new Error(`Expense ${expenseId} is outside your branch`);
+               if (!isAdminOrManager && (Number(expense[0].employeeid) !== this.employeeid || Number(invoice[0].employee_id) !== this.employeeid)) {
+                    const decision = await new AuthorityService(this.tenantId).can(this.employeeid, 'expense.approve', Number(expense[0].amount), this.branchid);
+                    if (!decision.allowed) throw new Error(`Unauthorized to include expense ${expenseId}: ${decision.reason}`);
                }
                if (expense[0].approved !== 1) {
                     throw new Error(`Expense ${expenseId} must be approved before it can be added to an invoice`);
@@ -728,113 +732,154 @@ export default class ExpenseInvoiceRepo {
      }
 
      async reversePayment(paymentId: number, reversalReason?: string): Promise<any> {
-          try {
-               // Get payment details
-               const paymentQuery = `SELECT * FROM expense_payments WHERE id = ?`;
-               const paymentResult = await promisifyQuery(this.tenantId, paymentQuery, [paymentId]);
+          const fail = (message: string, statusCode = 409): never => {
+               throw Object.assign(new Error(message), { statusCode });
+          };
+          if (!Number.isSafeInteger(paymentId) || paymentId <= 0) fail('A valid payment is required', 400);
+          const reason = String(reversalReason || '').trim();
+          if (reason.length < 3) fail('Enter a reversal reason of at least 3 characters', 400);
+          if (!Number.isSafeInteger(this.branchid) || this.branchid <= 0) fail('Select a valid operating branch before reversing a payment', 400);
 
-               if (!paymentResult || paymentResult.length === 0) {
-                    throw new Error(`Payment with ID ${paymentId} not found`);
+          // Keep the commission-specific reversal workflow (its own authority, row locks,
+          // finalization checks and transaction) separate from ordinary expense reversals.
+          const connection = await KnexConnection(this.tenantId);
+          const preliminaryPayment = await connection('expense_payments').where({ id: paymentId }).first();
+          if (!preliminaryPayment) fail(`Payment with ID ${paymentId} not found`, 404);
+          if (!preliminaryPayment.expense_id) fail('This payment is not linked to an ordinary expense', 409);
+          const controlled = await connection.schema.hasTable('commission_batch_payments')
+               ? await reverseControlledCommissionPayment(this.tenantId, this.employeeid, this.branchid, preliminaryPayment, reason)
+               : null;
+          if (controlled) return controlled;
+
+          return connection.transaction(async (trx: any) => {
+               const payment = await trx('expense_payments').where({ id: paymentId }).forUpdate().first();
+               if (!payment) fail(`Payment with ID ${paymentId} not found`, 404);
+               if (Number(payment.expense_id) <= 0) fail('This payment is not linked to an ordinary expense', 409);
+
+               const expense = await trx('expensesrecord').where({ id: payment.expense_id }).forUpdate().first();
+               if (!expense || Number(expense.branchid) !== this.branchid) fail('Payment was not found in your operating branch', 404);
+               if (payment.branchid != null && Number(payment.branchid) !== this.branchid) fail('Payment was not found in your operating branch', 404);
+               if (Number(payment.is_reversed) === 1) fail('This payment has already been reversed', 409);
+               if (String(payment.status).toLowerCase() !== 'paid') fail('Only a finalized paid expense payment can be reversed', 409);
+               if (Number(expense.approved) !== 1) fail('Only an approved ordinary expense payment can be reversed', 409);
+               const expenseStatus = String(expense.workflow_status || '').toLowerCase();
+               if (expenseStatus && !['approved', 'payment_pending', 'paid'].includes(expenseStatus)) {
+                    fail('The expense is not in a reversible payment state', 409);
                }
+               const amount = Number(payment.amount);
+               if (!Number.isFinite(amount) || amount <= 0) fail('The payment amount is invalid; contact an administrator', 409);
+               const expenseAmount = Number(expense.amount);
+               if (!Number.isFinite(expenseAmount) || expenseAmount <= 0) fail('The expense amount is invalid; contact an administrator', 409);
 
-               const payment = paymentResult[0];
-               const controlled = await reverseControlledCommissionPayment(this.tenantId, this.employeeid, this.branchid, payment, reversalReason || '');
-               if (controlled) return controlled;
-               const { expense_id, invoice_id, amount, method } = payment;
-
-               // Create reversal record in audit table
-               const reversalQuery = `
-                    INSERT INTO expense_payment_reversals 
-                    (payment_id, expense_id, invoice_id, reversed_amount, reversed_by, reversal_reason, reversal_method)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-               `;
-               const reversalResult = await promisifyQuery(
-                    this.tenantId,
-                    reversalQuery,
-                    [paymentId, expense_id, invoice_id, amount, this.employeeid, reversalReason || null, method]
+               const authority = await new AuthorityService(this.tenantId).can(
+                    this.employeeid, 'expense.reverse', amount, Number(expense.branchid)
                );
+               if (!authority.allowed) fail(authority.reason, 403);
 
-               const reversalId = reversalResult.insertId;
-
-               // Update expense_payments table to mark as reversed
-               const updatePaymentQuery = `
-                    UPDATE expense_payments 
-                    SET is_reversed = 1, reversal_id = ?, reversed_on = NOW()
-                    WHERE id = ?
-               `;
-               await promisifyQuery(this.tenantId, updatePaymentQuery, [reversalId, paymentId]);
-
-               await enqueueExpensePaymentReversal(this.tenantId, paymentId);
-
-               if (invoice_id) {
-                    await this.updateInvoiceStatusIfFullyPaid(invoice_id);
-               }
-
-               const supplierPayment = await promisifyQuery(
-                    this.tenantId,
-                    `
-                         SELECT id, payment_status
-                         FROM inv_supplier_payments
-                         WHERE expense_id = ?
-                              OR (? IS NOT NULL AND expense_invoice_id = ?)
-                         ORDER BY updated_at DESC
-                         LIMIT 1
-                    `,
-                    [expense_id, invoice_id, invoice_id]
-               );
-
-               if (supplierPayment && supplierPayment.length > 0) {
-                    const sp = supplierPayment[0];
-                    if (sp.payment_status !== 'refunded') {
-                         const note = `\n\n[EXPENSE PAYMENT REVERSED] payment_id=${paymentId}, reversal_id=${reversalId}${reversalReason ? `, reason=${reversalReason}` : ''}`;
-                         await promisifyQuery(
-                              this.tenantId,
-                              `
-                                   UPDATE inv_supplier_payments
-                                   SET payment_status = 'refunded',
-                                        payment_notes = CONCAT(COALESCE(payment_notes, ''), ?),
-                                        updated_at = NOW()
-                                   WHERE id = ?
-                              `,
-                              [note, sp.id]
-                         );
+               let invoice: any = null;
+               if (payment.invoice_id != null) {
+                    invoice = await trx('invoices').where({ id: payment.invoice_id }).forUpdate().first();
+                    if (!invoice || Number(invoice.branch_id) !== this.branchid) fail('Linked invoice was not found in your operating branch', 404);
+                    if (!Number.isFinite(Number(invoice.total_amount)) || Number(invoice.total_amount) <= 0) fail('The linked invoice total is invalid; contact an administrator', 409);
+                    const membership = await trx('invoice_expenses')
+                         .where({ invoice_id: payment.invoice_id, expense_id: payment.expense_id }).first();
+                    if (!membership) fail('The payment invoice is no longer linked to its expense; contact an administrator', 409);
+                    if (!['approved', 'paid'].includes(String(invoice.status || '').toLowerCase())) {
+                         fail('The linked invoice is not in an approved payment state and cannot be reversed', 409);
                     }
                }
 
-               await promisifyQuery(
-                    this.tenantId,
-                    `
-                         DELETE s FROM commission_batch_payment_services s
-                         JOIN commission_batch_payments p ON s.batch_payment_id = p.id
-                         WHERE p.expense_id = ?
-                            OR (? IS NOT NULL AND p.expense_invoice_id = ?)
-                    `,
-                    [expense_id, invoice_id, invoice_id]
-               );
+               // Supplier and non-controlled commission payments have independent
+               // accounting/workflow ownership; never partially reverse or delete them here.
+               if (trx.schema && await trx.schema.hasTable('inv_supplier_payments')) {
+                    const supplierPayment = await trx('inv_supplier_payments').where((query: any) => {
+                         query.where({ expense_id: payment.expense_id });
+                         if (payment.invoice_id != null) query.orWhere({ expense_invoice_id: payment.invoice_id });
+                    }).forUpdate().first();
+                    if (supplierPayment) fail('This payment is managed by Supplier Payments. Reverse or refund it from the supplier payment workflow; ordinary expense reversal is not permitted.', 409);
+               }
+               if (trx.schema && await trx.schema.hasTable('commission_batch_payments')) {
+                    const commissionPayment = await trx('commission_batch_payments').where((query: any) => {
+                         query.where({ expense_id: payment.expense_id });
+                         if (payment.invoice_id != null) query.orWhere({ expense_invoice_id: payment.invoice_id });
+                    }).forUpdate().first();
+                    if (commissionPayment) fail('This payment is linked to a commission batch. Use the commission payment reversal workflow; ordinary expense reversal is not permitted.', 409);
+               }
 
-               await promisifyQuery(
-                    this.tenantId,
-                    `
-                         DELETE FROM commission_batch_payments
-                         WHERE expense_id = ?
-                            OR (? IS NOT NULL AND expense_invoice_id = ?)
-                    `,
-                    [expense_id, invoice_id, invoice_id]
-               );
+               const finalization = new FinancialFinalizationGuard(this.tenantId, trx);
+               await finalization.assertRecordMutable('expensesrecord', expense.id);
+               await finalization.assertRecordMutable('expense_payments', payment.id);
+               await finalization.assertDateOpen(Number(expense.branchid), payment.payment_date);
+               await finalization.assertDateOpen(Number(expense.branchid), new Date());
+               if (invoice) await finalization.assertRecordMutable('invoices', invoice.id);
 
+               const reversalRows = await trx('expense_payment_reversals').where({ payment_id: payment.id }).forUpdate();
+               if (reversalRows.length) fail('This payment already has a reversal record', 409);
+               const [reversalId] = await trx('expense_payment_reversals').insert({
+                    payment_id: payment.id,
+                    expense_id: payment.expense_id,
+                    invoice_id: payment.invoice_id || null,
+                    reversed_amount: amount,
+                    reversed_by: this.employeeid,
+                    reversal_reason: reason,
+                    reversal_method: payment.method || null,
+                    reversed_on: trx.fn.now(),
+                    created_at: trx.fn.now(),
+               });
+               const updatedPayment = await trx('expense_payments').where({ id: payment.id })
+                    .update({ is_reversed: true, reversal_id: reversalId, reversed_on: trx.fn.now() });
+               if (!updatedPayment) fail('This payment was already reversed by another request', 409);
+
+               const paidTotal = await trx('expense_payments').where({ expense_id: payment.expense_id, status: 'Paid' })
+                    .whereRaw('COALESCE(is_reversed, 0) = 0').sum('amount as total').first();
+               const remainingPaid = Number(paidTotal?.total || 0);
+               const fullyPaid = Number.isFinite(expenseAmount) && remainingPaid >= expenseAmount;
+               const nextExpenseStatus = fullyPaid ? 'paid' : 'payment_pending';
+               await trx('expensesrecord').where({ id: expense.id }).update({
+                    workflow_status: nextExpenseStatus,
+                    workflow_version: Number(expense.workflow_version || 1) + 1,
+                    paid_by: fullyPaid ? expense.paid_by || null : null,
+                    paid_at: fullyPaid ? expense.paid_at || null : null,
+              });
+
+               if (invoice) {
+                    const invoicePaid = await trx('expense_payments').where({ invoice_id: invoice.id, status: 'Paid' })
+                         .whereRaw('COALESCE(is_reversed, 0) = 0').sum('amount as total').first();
+                    await trx('invoices').where({ id: invoice.id }).update({
+                         status: Number(invoicePaid?.total || 0) >= Number(invoice.total_amount) ? 'Paid' : 'Approved',
+                         updated_on: trx.fn.now(),
+                    });
+               }
+
+               await trx('expense_approval_actions').insert({
+                    expense_id: expense.id,
+                    action: 'payment_reversed',
+                    from_status: expenseStatus || (Number(expense.approved) === 1 ? 'approved' : 'pending_approval'),
+                    to_status: nextExpenseStatus,
+                    actor_employeeid: this.employeeid,
+                    actor_branchid: this.branchid,
+                    amount,
+                    reason,
+                    authority_delegation_id: authority.delegationId,
+                    authority_source: authority.source,
+                    workflow_version: Number(expense.workflow_version || 1) + 1,
+                    metadata: JSON.stringify({ paymentId: payment.id, reversalId }),
+                    created_at: trx.fn.now(),
+               });
+
+               // The accounting integration inserts only into its outbox in this same
+               // transaction; actual ledger posting remains asynchronous and retryable.
+               await enqueueExpensePaymentReversal(this.tenantId, Number(payment.id), trx);
                return {
                     success: true,
                     message: `Payment of ${amount} has been successfully reversed`,
-                    payment_id: paymentId,
-                    reversal_id: reversalId,
-                    expense_id: expense_id,
+                    payment_id: Number(payment.id),
+                    reversal_id: Number(reversalId),
+                    expense_id: Number(expense.id),
                     amount_reversed: amount,
                     reversed_by: this.employeeid,
-                    reversed_on: new Date().toISOString()
+                    reversed_on: new Date().toISOString(),
                };
-          } catch (error: any) {
-               logger.error(`Error reversing payment ${paymentId}:`, error);
-               throw new Error(`Failed to reverse payment: ${error.message}`);
-          }
+          });
      }
 }

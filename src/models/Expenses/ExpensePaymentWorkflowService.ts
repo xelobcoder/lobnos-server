@@ -94,7 +94,8 @@ export class ExpensePaymentWorkflowService {
                }
 
                const paidResult = await trx('expense_payments')
-                    .where({ expense_id: expenseId, status: 'Paid', is_reversed: false })
+                    .where({ expense_id: expenseId, status: 'Paid' })
+                    .whereRaw('COALESCE(is_reversed, 0) = 0')
                     .sum('amount as total')
                     .first();
                const previousPaid = Number(paidResult?.total || 0);
@@ -183,13 +184,13 @@ export class ExpensePaymentWorkflowService {
      private async updateInvoiceStatus(trx: any, invoiceId: number): Promise<void> {
           const invoice = await trx('invoices').where({ id: invoiceId }).first();
           if (!invoice || invoice.status === 'Rejected') return;
-          const paid = await trx('expense_payments').where({ invoice_id: invoiceId, status: 'Paid', is_reversed: false }).sum('amount as total').first();
+          const paid = await trx('expense_payments').where({ invoice_id: invoiceId, status: 'Paid' }).whereRaw('COALESCE(is_reversed, 0) = 0').sum('amount as total').first();
           await trx('invoices').where({ id: invoiceId }).update({ status: Number(paid?.total || 0) >= Number(invoice.total_amount) ? 'Paid' : 'Approved', updated_on: new Date() });
      }
 
      private async toExistingResult(trx: any, payment: any): Promise<ExpensePaymentResult> {
           const expense = await trx('expensesrecord').where({ id: payment.expense_id }).first();
-          const paid = await trx('expense_payments').where({ expense_id: payment.expense_id, status: 'Paid', is_reversed: false }).sum('amount as total').first();
+          const paid = await trx('expense_payments').where({ expense_id: payment.expense_id, status: 'Paid' }).whereRaw('COALESCE(is_reversed, 0) = 0').sum('amount as total').first();
           const totalPaid = Number(paid?.total || 0);
           const outstanding = Number(Math.max(0, Number(expense?.amount || 0) - totalPaid).toFixed(2));
           return {

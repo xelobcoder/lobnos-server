@@ -109,7 +109,7 @@ export class AuthorityController {
                const service = new AuthorityService(user.tenantId);
                const decisions = await Promise.all(
                     PERMISSIONS.map(async (permission) => {
-                         const decision = await service.can(user.employeeid, permission);
+                         const decision = await service.can(user.employeeid, permission, null, user.branch);
                          return [permission, decision] as const;
                     })
                );
