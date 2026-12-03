@@ -256,6 +256,7 @@ export async function handleReceivedIntefacingDataProcessor(req: Request<{}, {},
           let result: IDeviceProcessResult;
           switch (name) {
                case "MindRay":
+               case "URIT CA-150":
                     result = await DeviceModelsVersionProcessing.MindRayDeviceBClassProcessor(Number(tenantId), { data: payload } as any, actorEmployeeId);
                     break;
                case "AgileS20":

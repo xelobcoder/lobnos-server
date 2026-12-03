@@ -9,6 +9,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execSync } = require("child_process");
+const readline = require("node:readline");
 
 const DISTRIBUTION_DIR = path.join(__dirname, "..", "distribution");
 const PROJECT_ROOT = path.join(__dirname, "..");
@@ -150,20 +151,26 @@ LOG_LEVEL=info
 /**
  * Create deployment README
  */
-function createDeploymentGuide() {
+function createDeploymentGuide(includeNodeModules) {
   const scriptPath = path.join(DISTRIBUTION_DIR, "DEPLOYMENT_GUIDE.md");
   if (fs.existsSync(scriptPath)) {
     return; // Already exists, skip
   }
 
+  const dependencyInstructions = includeNodeModules
+    ? "- node_modules/ - Production dependencies"
+    : "- Production dependencies are not bundled. Install them on the target before starting the application.";
+  const dependencySetup = includeNodeModules
+    ? "Production dependencies are included in this package."
+    : "Before starting the application, run `pnpm install --prod --frozen-lockfile --ignore-scripts --config.node-linker=hoisted` from this directory.";
   const content = `# Prime Laboratory Software - Distribution Deployment Guide
 
 ## Overview
-This distribution package contains everything needed to run the PLS application.
+This distribution package contains the runtime files needed to run the PLS application.
 
 ## Contents
 - dist/ - Compiled application code
-- node_modules/ - All dependencies
+${dependencyInstructions}
 - scripts/ - Setup and utility scripts
 - cert/ - SSL certificates
 - public/ - Static assets and uploads
@@ -183,32 +190,35 @@ DB_PASSWORD=your_database_password
 DB_NAME=primetenant1
 JWT_SECRET=your_secret_key_here
 
-### 2. Run the Application
+### 2. Prepare dependencies
+${dependencySetup}
+
+### 3. Run the Application
 
 #### Windows (as Service - Recommended)
-npm run service:install:win
+pnpm run service:install:win
 
 #### Linux/Mac (Direct)
-npm run kill-port
+pnpm run kill-port
 node --env-file=./.env ./dist/src/app.js
 
-## Available npm Scripts
+## Available package scripts
 
 ### Application Control
-- npm run kill-port - Kill process on port 5000
-- npm run start - Start application
+- pnpm run kill-port - Kill process on port 5000
+- pnpm run start - Start application
 
 ### Windows Service
-- npm run service:install:win - Install as Windows service
-- npm run service:uninstall:win - Remove from Windows
-- npm run service:start:win - Start the service
-- npm run service:stop:win - Stop the service
-- npm run service:restart:win - Restart the service
+- pnpm run service:install:win - Install as Windows service
+- pnpm run service:uninstall:win - Remove from Windows
+- pnpm run service:start:win - Start the service
+- pnpm run service:stop:win - Stop the service
+- pnpm run service:restart:win - Restart the service
 
 ## Troubleshooting
 
 ### Port Already in Use
-npm run kill-port
+pnpm run kill-port
 
 ### Database Connection Issues
 1. Verify MySQL/MariaDB is running
@@ -247,13 +257,40 @@ function createVerificationScript() {
   fs.chmodSync(scriptPath, 0o755);
 }
 
+async function askIncludeNodeModules(args = process.argv.slice(2), options = {}) {
+  const includeFlag = args.includes("--include-node-modules");
+  const omitFlag = args.includes("--no-node-modules");
+  if (includeFlag && omitFlag) {
+    throw new Error("Choose only one: --include-node-modules or --no-node-modules.");
+  }
+  if (includeFlag || omitFlag) return includeFlag;
+
+  const input = options.input || process.stdin;
+  const output = options.output || process.stdout;
+  const interactive = options.interactive ?? Boolean(input.isTTY && output.isTTY);
+  if (!interactive) {
+    throw new Error("Choose whether to bundle production node_modules with --include-node-modules or --no-node-modules.");
+  }
+
+  const prompt = readline.createInterface({ input, output });
+  try {
+    const answer = await new Promise((resolve) => {
+      prompt.question("Bundle production node_modules with this distribution? [y/N]: ", resolve);
+    });
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    prompt.close();
+  }
+}
+
 /**
  * Main execution
  */
-function main() {
+async function main() {
   console.log("Creating PLS Distribution Package...\\n");
 
   require("./verify-distribution-exports").verifyExports(PROJECT_ROOT);
+  const includeNodeModules = await askIncludeNodeModules();
 
   // Step 1: Build the application
   console.log("Step 1: Compiling TypeScript...");
@@ -305,7 +342,7 @@ function main() {
 
   // Step 6: Create documentation
   console.log("Step 6: Creating deployment guide...");
-  createDeploymentGuide();
+  createDeploymentGuide(includeNodeModules);
   console.log("");
 
   // Step 7: Create verification script
@@ -314,12 +351,21 @@ function main() {
   console.log("");
 
   // Step 8: Verify distribution
-  console.log("Installing production dependencies into the package...");
-  execSync("pnpm install --prod --frozen-lockfile --ignore-scripts --config.node-linker=hoisted", { cwd: DISTRIBUTION_DIR, stdio: "inherit" });
+  if (includeNodeModules) {
+    console.log("Installing production dependencies into the package...");
+    execSync("pnpm install --prod --frozen-lockfile --ignore-scripts --config.node-linker=hoisted", { cwd: DISTRIBUTION_DIR, stdio: "inherit" });
+  } else {
+    console.log("Skipping node_modules. Install production dependencies on the target before starting the application.");
+  }
   console.log("Step 8: Verifying distribution...");
   const result = require('child_process').spawnSync(process.execPath, [path.join(DISTRIBUTION_DIR, 'verify-distribution.js')], {stdio: 'inherit'});
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error('Distribution verification failed');
 }
-if (require.main === module) main();
-module.exports = {copyDir, shouldExclude};
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+module.exports = {askIncludeNodeModules, copyDir, shouldExclude};
