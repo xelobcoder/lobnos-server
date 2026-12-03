@@ -59,7 +59,7 @@ export class PaymentAccountController {
           try {
                const actor = getAuthUser(request)!;
                const access = await new PaymentAccountService(actor.tenantId).grantAccess(actor, Number(request.params.id), {
-                    employeeid: Number(request.body?.employeeid),
+                    employeeid: Number(request.body?.target_employeeid),
                     canPay: request.body?.can_pay ?? request.body?.canPay,
                     canView: request.body?.can_view ?? request.body?.canView,
                     canReconcile: request.body?.can_reconcile ?? request.body?.canReconcile,

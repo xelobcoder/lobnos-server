@@ -62,6 +62,7 @@ export default class ApplicationSettings {
 			record.billingLayout = isBillingLayout(record.billingLayout) ? record.billingLayout : 'multi-compact';
 			record.labCheckoutMode = isLabCheckoutMode(record.labCheckoutMode) ? record.labCheckoutMode : 'direct';
 			record.requirePatientContactNumber = Number(record.requirePatientContactNumber ?? 0) === 1 ? 1 : 0;
+			record.amrEnabled = Number(record.amrEnabled ?? 1);
 			record.services = record?.services != null ? jsonify
 				(record.services) : null
 			record.smsSettings = record?.smsSettings != null ? jsonify

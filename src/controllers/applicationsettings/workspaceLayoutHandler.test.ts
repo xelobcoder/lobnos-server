@@ -29,11 +29,13 @@ vi.mock('./handler', () => ({
      addTax: vi.fn(), getTax: vi.fn(), resultEntrySettingsHandler: vi.fn(),
      updateTax: vi.fn(), changeTaxStatus: vi.fn(), deleteTax: vi.fn(), getResultSettings: vi.fn(),
      updateResultSettings: vi.fn(), TableFiltering: vi.fn(), columnFiltering: vi.fn(), getCategoryColumns: vi.fn(),
+     managerApprovalTestIdsHandler: vi.fn(), updateManagerApprovalTestIdsHandler: vi.fn(),
 }));
 
 import router from './route';
 import { updateWorkspaceLayout } from './workspaceLayoutHandler';
 import { getRegistrationContactRequirement, updateRegistrationContactRequirement } from './registrationContactSettingsHandler';
+import { getAmrSettings, updateAmrSettings } from './amrSettingsHandler';
 import { checkTokenExists } from '../../middleware/validateTenancy';
 import { requireOwnerRole } from '../../middleware/authority';
 import { configuration } from '../../hooks/configuration';
@@ -44,6 +46,13 @@ describe('workspace layout PATCH authentication and validation', () => {
      const claims = { tid: 42, employeeid: 9, email: 'admin@example.test', role: 'admin', sid: 'test-session' };
      const response = () => ({
           status: vi.fn().mockReturnThis(), send: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis(),
+     });
+     it('requires authentication to read AMR settings and owner authority to change them', () => {
+          const routes = router.stack.filter((layer: any) => layer.route?.path === '/api/v1/applicationsettings/amr').map((layer: any) => layer.route);
+          expect(routes.find((route: any) => route.methods.get).stack.map((layer: any) => layer.handle))
+               .toEqual([checkTokenExists, getAmrSettings]);
+          expect(routes.find((route: any) => route.methods.put).stack.map((layer: any) => layer.handle))
+               .toEqual([checkTokenExists, requireOwnerRole, updateAmrSettings]);
      });
 
      describe('registration contact setting', () => {

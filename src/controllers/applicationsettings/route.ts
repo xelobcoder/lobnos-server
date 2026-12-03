@@ -5,6 +5,7 @@ import { requireOwnerRole } from '../../middleware/authority';
 import { getPinSecurityPolicy, updatePinSecurityPolicy, listStaffPinSecurity, resetStaffPinAttempts } from './pinSecurityHandler';
 import { updateWorkspaceLayout } from './workspaceLayoutHandler';
 import { getRegistrationContactRequirement, updateRegistrationContactRequirement } from './registrationContactSettingsHandler';
+import { getAmrSettings, updateAmrSettings } from './amrSettingsHandler';
 import { getSmsProviderSettings, updateSmsProviderSettings } from '../sms/SmsProviderSettingsController';
 import {
   getApplicationSettings,
@@ -44,6 +45,8 @@ router.post("/api/v1/applicationsettings/pin-security/staff/:employeeid/reset", 
 router.patch("/api/v1/applicationsettings/workspace-layout", checkTokenExists, requireOwnerRole, updateWorkspaceLayout);
 router.get("/api/v1/applicationsettings/registration/contact-requirement", checkTokenExists, getRegistrationContactRequirement);
 router.put("/api/v1/applicationsettings/registration/contact-requirement", checkTokenExists, requireOwnerRole, updateRegistrationContactRequirement);
+router.get("/api/v1/applicationsettings/amr", checkTokenExists, getAmrSettings);
+router.put("/api/v1/applicationsettings/amr", checkTokenExists, requireOwnerRole, updateAmrSettings);
 router.get("/api/v1/applicationsettings", getApplicationSettings);
 router.put("/api/v1/applicationsettings/updates/billingsettings", updateApplicationBillSettingsHandler);
 router.get("/api/v1/applicationsettings/target/:target", getApplicationSettings);

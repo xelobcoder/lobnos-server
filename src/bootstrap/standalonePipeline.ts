@@ -82,6 +82,7 @@ export const LOCAL_MIGRATIONS = [
      '20261203_test_panel_configuration_audit',
      '20261204_test_panel_configuration_approval',
      '20261206_registration_contact_requirement',
+     '20261207_amr_enabled',
      '20261104_pharmacy_order_workspace',
      '20261105_pharmacy_quantity_orders',
      '20261106_pharmacy_local_accounts',

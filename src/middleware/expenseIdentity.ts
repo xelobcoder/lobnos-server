@@ -21,6 +21,11 @@ export function bindExpenseIdentity(req: Request, res: Response, next: NextFunct
      const admin = ['admin', 'superadmin'].includes(String(actor.role).toLowerCase().replace(/[ _-]/g, ''));
      if (actor.branch != null && !(analytics && admin && req.query.branchid)) req.query.branchid = String(actor.branch);
      if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+          // On this endpoint employeeid identifies the grantee, not the authenticated actor.
+          const pathname = String(req.originalUrl || '').split('?')[0];
+          if (req.method === 'PUT' && /^\/api\/v1\/expenses\/payment-accounts\/[^/]+\/access\/?$/i.test(pathname)) {
+               req.body.target_employeeid = req.body.target_employeeid ?? req.body.employeeid;
+          }
           req.body.employeeid = actor.employeeid;
           req.body.tenantId = actor.tenantId;
           if (actor.branch != null) req.body.branchid = actor.branch;

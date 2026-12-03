@@ -14,6 +14,8 @@ Employees can see their own expenses. To review other employees' expenses in the
 
 **Pay expenses** requires an explicit branch and amount range, plus access to a suitable payment source. A permitted partial payment may be made when the full outstanding amount exceeds the delegation limit. Branch settings can require the approver and payer to be different people. Payment and approval remain subject to financial-period controls.
 
+Assign each payer **Can pay** on the appropriate payment account in Payment Accounts, then confirm that the selected employee appears in that account's user list. Payment account access and expense delegation are separate. If an assignment was saved before the employee appeared in the list, assign it again after updating the application; earlier attempts may have updated the administrator's access instead.
+
 **Cancel expenses** permits cancelling draft, pending or rejected expenses with a reason and audit record. Approved expenses and expenses linked to invoices, payments, services, commissions, suppliers or payroll must be resolved through their source workflow rather than cancelled here. Cancelled expenses remain visible in the Cancelled view and are excluded from pending and rejected totals.
 
 **Reverse expenses** permits reversal of eligible paid ordinary expense payments and controlled commission payments in the selected branch, with a reason and audit record. Existing branchless reversal grants must be replaced with branch-scoped grants. Payroll reversals remain administrator-only; supplier and other commission payments must use their own workflows. Financial finalization rules still apply. Review older reversals separately for payment, workflow and accounting consistency.

@@ -2,6 +2,7 @@ import {validateTypedResult} from '../TestCreation/parameterDefinition';
 import { createHmac } from 'crypto';
 import { decrypt_value, ENCRYPTION_KEY } from '../../utils/encryptionModels';
 import { normalizeAndValidateAmrSubmission } from '../operations/amr/AmrAstService';
+import { isAmrEnabled } from '../operations/amr/AmrSettings';
 
 const reject = (message: string, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 const id = (value: any) => Number.isSafeInteger(Number(value)) && Number(value) > 0;
@@ -76,6 +77,10 @@ export async function beginResultSave(trx: any, context: ResultSaveContext, requ
             throw reject('Repeated or invalid drug result identity; review the submitted results', 400);
     }
     if (request.amrIsolates !== undefined) {
+        if (!await isAmrEnabled(trx, true)) throw Object.assign(
+            reject('AMR surveillance has been disabled. Reload before saving; your result was not changed.', 409),
+            { code: 'AMR_DISABLED' },
+        );
         if (!request.hasDrugs) throw reject('Isolate susceptibility entry is not enabled for this test', 403);
         request.amrIsolates = await normalizeAndValidateAmrSubmission(trx, ascensionid, testid, request.amrIsolates);
     }

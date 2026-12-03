@@ -1,4 +1,5 @@
 import { getAuthUser } from '../../middleware/authority';
+import { requireAmrEnabled } from '../../middleware/amrEnabled';
 import { getReferringHistory } from './ReferringHistoryHandler';
 import {
   getAmrAntibiogramHandler,
@@ -97,12 +98,13 @@ const operationsStaffMiddleware: express.RequestHandler<any, any, any, any>[] = 
 router.use('/api/v1/operations/laboratory/workbench', ...operationsStaffMiddleware, labWorkbenchRoutes);
 router.use('/api/v1/operations/phlebotomy/supplies', ...operationsStaffMiddleware, collectionSupplyRoutes);
 
-router.get('/api/v1/operations/amr/entry/:ascensionid', ...operationsStaffMiddleware, requireLaboratoryWorkflowRole, getAmrEntryHandler);
-router.get('/api/v1/operations/amr/catalogue', ...operationsStaffMiddleware, requireLaboratoryWorkflowRole, getAmrCatalogueHandler);
-router.get('/api/v1/operations/amr/organisms', ...operationsStaffMiddleware, requireLaboratoryWorkflowRole, getAmrOrganismsHandler);
-router.post('/api/v1/operations/amr/organisms', ...operationsStaffMiddleware, requireLaboratoryWorkflowRole, saveAmrOrganismHandler);
-router.patch('/api/v1/operations/amr/organisms/:id', ...operationsStaffMiddleware, requireLaboratoryWorkflowRole, updateAmrOrganismHandler);
-router.get('/api/v1/operations/amr/antibiogram', ...operationsStaffMiddleware, requireLaboratoryWorkflowRole, getAmrAntibiogramHandler);
+router.use('/api/v1/operations/amr', ...operationsStaffMiddleware, requireLaboratoryWorkflowRole, requireAmrEnabled);
+router.get('/api/v1/operations/amr/entry/:ascensionid', getAmrEntryHandler);
+router.get('/api/v1/operations/amr/catalogue', getAmrCatalogueHandler);
+router.get('/api/v1/operations/amr/organisms', getAmrOrganismsHandler);
+router.post('/api/v1/operations/amr/organisms', saveAmrOrganismHandler);
+router.patch('/api/v1/operations/amr/organisms/:id', updateAmrOrganismHandler);
+router.get('/api/v1/operations/amr/antibiogram', getAmrAntibiogramHandler);
 
 // Imaging analytics + audit trail: static paths registered before any parameterized route.
 router.get(`/api/v1/operations/imaging/analytics`, ...operationsStaffMiddleware, handleOverLoad(ImagingAnalyticsController.getImagingAnalytics));

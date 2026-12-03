@@ -107,8 +107,14 @@ export class PaymentAccountService {
           return connection.transaction(async (trx) => {
                const account = await trx('payment_accounts').where({ id: paymentAccountId, is_active: true }).first();
                if (!account) throw new Error('Payment account was not found or is inactive');
+               if (actor.branch != null && account.branchid != null && Number(account.branchid) !== Number(actor.branch)) {
+                    throw new Error('Payment account is outside your branch');
+               }
                const employee = await trx('roles').where({ employeeid: input.employeeid }).first();
                if (!employee) throw new Error('Employee was not found');
+               if (actor.branch != null && employee.branch != null && Number(employee.branch) !== Number(actor.branch)) {
+                    throw new Error('Employee is outside your branch');
+               }
                if (account.branchid !== null && employee.branch !== null && Number(account.branchid) !== Number(employee.branch)) {
                     throw new Error('Employee and payment account belong to different branches');
                }

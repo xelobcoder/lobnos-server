@@ -61,6 +61,7 @@ export type ApplicationSettingsData = {
      smsActivated: number;
      allowScientistToRegisterClient: numberBoolean;
      requirePatientContactNumber?: numberBoolean;
+     amrEnabled?: numberBoolean;
      homeCollectionPromptEnabled?: numberBoolean;
      resultDeliveryPromptEnabled?: numberBoolean;
      pinOnResultEntry: number;

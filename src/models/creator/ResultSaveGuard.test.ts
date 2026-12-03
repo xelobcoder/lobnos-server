@@ -97,6 +97,7 @@ function setup(extra: Record<string, any[]> = {}) {
                { id: 4, testid: 3, billingid: 2 },
           ],
           billing: [{ billingid: 2, patientid: 5, branchid: 6 }],
+          applicationsettings: [{ keyid: 1, amrEnabled: 1 }],
           testdetails: [{ testid: 3, hasDrugs: 1 }],
           testcreationrules: [
                { id: 10, testid: 3 },
@@ -513,6 +514,21 @@ describe("laboratory result save retry integrity (real Creator write path)", () 
           expect(store.rows("amr_ast_results").map(row => row.classification)).toEqual(["S", "R"]);
           expect(store.rows("amr_ast_audit").map(row => row.action)).toEqual(["saved", "saved"]);
           expect(store.rows("dbotestresultapproval")[0]).toMatchObject({ approval_revision: 2, isapproved: 0 });
+     });
+     it("rejects stale AMR submissions while allowing ordinary result edits and carrying prior isolates forward", async () => {
+          const { save, store } = setup();
+          await save(request({ hasDrugs: true, drugs: [], amrIsolates: [isolate] }));
+          await store.db.transaction(async (trx: any) => {
+               await trx('applicationsettings').where({ keyid: 1 }).forUpdate().first();
+               await trx('applicationsettings').where({ keyid: 1 }).update({ amrEnabled: 0 });
+          });
+          await expect(save(request({ hasDrugs: true, drugs: [], amrIsolates: [], fields: [field(10, "8")] })))
+               .rejects.toMatchObject({ statusCode: 409, code: 'AMR_DISABLED', message: expect.stringContaining('AMR surveillance has been disabled') });
+          expect(store.rows('dbotestresultapproval')[0].approval_revision).toBe(1);
+          await expect(save(request({ hasDrugs: true, drugs: [], fields: [field(10, "8")] }))).resolves.toMatchObject({ changed: true });
+          expect(store.rows('amr_ast_isolates').map(row => row.revision)).toEqual([1, 2]);
+          expect(store.rows('amr_ast_results').map(row => row.classification)).toEqual(['S', 'S']);
+          expect(store.rows('amr_ast_audit').map(row => row.action)).toEqual(['saved', 'carried_forward']);
      });
      it("rolls back result, approval and AST audit writes together when the AST audit cannot be saved", async () => {
           const { save, store, db } = setup();
