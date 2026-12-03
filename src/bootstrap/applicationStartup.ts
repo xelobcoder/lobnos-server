@@ -46,6 +46,7 @@ import { bootstrapQuickReferralEntities } from "../models/referral/QuickReferral
 import { bootstrapPatientPortal } from "../models/patient-portal/PatientPortalBootstrapper";
 import { bootstrapBackupSecuritySettings } from "../models/security/database-backup/BackupSecurityBootstrapper";
 import { bootstrapPhysicalSampleTables } from "../models/samples/PhysicalSampleBootstrapper";
+import { bootstrapAmrTables } from "../models/operations/amr/AmrBootstrapper";
 import { bootstrapWalkInQueueTables } from "../models/queue/WalkInQueueBootstrapper";
 import { bootstrapSuspendedBillingTables } from "../models/billing/SuspendedBillingBootstrapper";
 import { bootstrapCalculationAndQcTables } from "../models/creator/calculations/CalculationBootstrapper";
@@ -141,6 +142,7 @@ export async function bootstrapTenants(): Promise<{ readyTenants: number[]; acco
                     await bootstrapAnalyzerResultTransmissions(await KnexConnection(tenant.tenantId));
                     await bootstrapTestPanelConfigurationAudit(await KnexConnection(tenant.tenantId));
                     await bootstrapTestPanelConfigurationApproval(await KnexConnection(tenant.tenantId));
+                    await bootstrapAmrTables(tenantConnection);
                } catch (error: any) {
                     logger.error(`[Bootstrap] Tenant ${tenant.tenantId} (${tenant.facilityCode}) maintenance schema upgrade failed for database ${tenant.databaseName}: ${error?.message || error}`);
                     throw error;
@@ -212,6 +214,7 @@ export async function runApplicationBootstrappers(
      await consultationDb(tenantId);
      await bootstrapSuspendedBillingTables(tenantId);
      await bootstrapPhysicalSampleTables(tenantId);
+     await bootstrapAmrTables(await KnexConnection(tenantId));
      await bootstrapWalkInQueueTables(tenantId);
      await bootstrapRefundTableSanitization(tenantId, strict);
      await bootstrapStaffFocTables(tenantId, strict);

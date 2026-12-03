@@ -1,6 +1,7 @@
 import { PrimeLimsTabletest_panels, PrimeLimsTabletestdetailcategory } from "../../interfaces/database";
 import { TestDetailCategoryType } from "../operations/testFieldsCategoryClass";
 import { TestCreationRule } from "../TestCreation/TestCreationRulesRepository";
+import type { AmrAstSubmission } from "../operations/amr/AmrAstService";
 
 export type drugsType = {
      name?: string,
@@ -14,6 +15,7 @@ export type drugsType = {
 export type resultEntryType = {
      request_id?: string,
      expected_revision?: number,
+     amrIsolates?: AmrAstSubmission,
      csvid: string, ptid: string,
      testid: number,
      fields: [],

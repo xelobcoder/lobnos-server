@@ -9,6 +9,7 @@ import { InAppNotificationService } from "../../models/application/in-app-notifi
 import { canPerformResultAction } from '../../models/operations/ResultPaymentPolicy';
 import ImagingResultAuditRepository from '../../models/operations/imaging/ImagingResultAuditRepository';
 import { normalizeRole } from '../../middleware/roles';
+import { getAmrEntryData } from '../../models/operations/amr/AmrAstService';
 
 export const getAscensionApprovalDetailsHandler = async (req: Request, res: Response) => {
      try {
@@ -17,7 +18,9 @@ export const getAscensionApprovalDetailsHandler = async (req: Request, res: Resp
           const id = Number(req.query.ascensionid);
           if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ status: false, message: 'Invalid ordered test ID' });
           const db = await KnexConnection(actor.tenantId);
-          const row = await db('test_ascension as test').join('billing as bill', 'bill.billingid', 'test.billingid').where('test.id', id).select('bill.branchid', 'test.testid').first();
+          const row = await db('test_ascension as test').join('billing as bill', 'bill.billingid', 'test.billingid')
+               .leftJoin('testdetails as panel', 'panel.testid', 'test.testid')
+               .where('test.id', id).select('bill.branchid', 'test.testid', 'panel.hasDrugs').first();
           if (!row || actor.branch != null && Number(row.branchid) !== Number(actor.branch)) return res.status(404).json({ status: false, message: 'Ordered test not found in your branch' });
           const canValidate = normalizeRole(actor.role) === 'headoflaboratory' ||
                await ResultSettings.canStaffApproveResult(actor.tenantId, actor.employeeid);
@@ -30,9 +33,30 @@ export const getAscensionApprovalDetailsHandler = async (req: Request, res: Resp
           const approval = await new TestApprovalClass(id).getAscensionApprovedDetail(actor.tenantId);
           if (!approval) return res.status(409).json({ status: false, message: 'Result approval configuration is missing' });
           const staff = await new TestApprovalClass(id).getAscensionAprovedListDetails(actor.tenantId);
+          const hasDrugs = Number(row.hasDrugs) === 1;
+          const drugResults = await db('resultentrydrugsreaction as reaction')
+               .join('drugs as drug', 'drug.id', 'reaction.drugid')
+               .where({ 'reaction.ascensionid': id, 'reaction.testid': row.testid })
+               .whereNotNull('reaction.reaction').whereNot('reaction.reaction', '')
+               .select('reaction.drugid as id', 'drug.drug', 'reaction.reaction as sensitivity')
+               .orderBy('drug.drug');
+          // Check the AMR reader's revision and verify neither source changed while
+          // assembling the review; submission also checks this revision.
+          const { isolates } = await getAmrEntryData(db, id, {
+               expectedRevision: Number(approval.approval_revision || 0), includeAuditHistory: false,
+          });
+          if (!Array.isArray(isolates)) throw new Error('Unable to load isolate results');
+          const currentApproval = await new TestApprovalClass(id).getAscensionApprovedDetail(actor.tenantId);
+          if (!currentApproval || Number(currentApproval.approval_revision || 0) !== Number(approval.approval_revision || 0))
+               return res.status(409).json({ status: false, message: 'The result changed while the review was loading. Reload before validating.' });
+          res.setHeader('Cache-Control', 'private, no-store');
           return res.json({ staff, approval_revision: Number(approval.approval_revision || 0), requires_revalidation: Number(approval.requires_revalidation) === 1,
-               payment_allowed: await canPerformResultAction(db, id, 'validation') });
-     } catch (error: any) { return res.status(Number(error.statusCode) || 500).json({ status: false, message: 'Unable to load result validation details' }); }
+               payment_allowed: await canPerformResultAction(db, id, 'validation'), hasDrugs, drugResults, amrIsolates: isolates });
+     } catch (error: any) {
+          if (Number(error.statusCode) === 409)
+               return res.status(409).json({ status: false, message: 'The result changed while the review was loading. Reload before validating.' });
+          return res.status(Number(error.statusCode) || 500).json({ status: false, message: 'Unable to load result validation details' });
+     }
 };
 
 export const updateAscensionApprovalDetailsHandler = async (req: Request, res: Response) => {

@@ -1,10 +1,16 @@
 import {validateTypedResult} from '../TestCreation/parameterDefinition';
 import { createHmac } from 'crypto';
 import { decrypt_value, ENCRYPTION_KEY } from '../../utils/encryptionModels';
+import { normalizeAndValidateAmrSubmission } from '../operations/amr/AmrAstService';
 
 const reject = (message: string, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 const id = (value: any) => Number.isSafeInteger(Number(value)) && Number(value) > 0;
 const text = (value: any) => value == null ? '' : String(value);
+const normalizedDecimal = (value: any) => {
+    if (value == null) return null;
+    const decimal = String(value);
+    return decimal.includes('.') ? decimal.replace(/0+$/, '').replace(/\.$/, '') : decimal;
+};
 
 /** One current row per parameter in an ordered test. Repeats belong to distinct ascensions
  * or distinct parameter IDs, never to an array position or a display name. */
@@ -36,6 +42,7 @@ export function resultRequestHash(request: any) {
     // Keyed digest: receipts contain neither result values nor an unkeyed low-entropy clinical hash.
     return createHmac('sha256', ENCRYPTION_KEY).update(JSON.stringify({
         fields, comments: text(request.comments), hasDrugs: !!request.hasDrugs, drugs,
+        amrIsolates: request.amrIsolates === undefined ? null : request.amrIsolates,
         expected_revision: request.expected_revision ?? null,
     })).digest('hex');
 }
@@ -67,6 +74,10 @@ export async function beginResultSave(trx: any, context: ResultSaveContext, requ
         const drugIds = request.drugs.map((drug: any) => Number(drug.id));
         if (drugIds.some((key: number) => !id(key)) || new Set(drugIds).size !== drugIds.length)
             throw reject('Repeated or invalid drug result identity; review the submitted results', 400);
+    }
+    if (request.amrIsolates !== undefined) {
+        if (!request.hasDrugs) throw reject('Isolate susceptibility entry is not enabled for this test', 403);
+        request.amrIsolates = await normalizeAndValidateAmrSubmission(trx, ascensionid, testid, request.amrIsolates);
     }
     const comments = await trx('result_comments').where({ billingid, testid });
     if (comments.length > 1) throw reject('Existing duplicate result comments require reviewed repair');
@@ -115,6 +126,53 @@ export async function resultSaveHasChanges(trx: any, context: ResultSaveContext,
             throw reject('Existing duplicate drug results require reviewed repair');
         if (drugs.length !== request.drugs.length || request.drugs.some((drug: any) =>
             !drugs.some((row: any) => Number(row.drugid) === Number(drug.id) && text(row.reaction) === text(drug.sensitivity)))) return true;
+    }
+    if (request.amrIsolates !== undefined) {
+        const approval = await trx('dbotestresultapproval').where({ ascensionid }).first('approval_revision');
+        const currentRevision = Number(approval?.approval_revision || 0);
+        const currentIsolates = await trx('amr_ast_isolates')
+            .where({ ascension_id: ascensionid, revision: currentRevision })
+            .orderBy('isolate_number');
+        const currentIds = currentIsolates.map((isolate: any) => Number(isolate.id));
+        const currentResults = currentIds.length
+            ? await trx('amr_ast_results').whereIn('isolate_id', currentIds).orderBy('isolate_id').orderBy('antibiotic_id')
+            : [];
+        const currentByIsolate = new Map<number, any[]>();
+        for (const result of currentResults) {
+            const items = currentByIsolate.get(Number(result.isolate_id)) || [];
+            items.push(result);
+            currentByIsolate.set(Number(result.isolate_id), items);
+        }
+        const stored = currentIsolates.map((isolate: any) => ({
+            sampleId: isolate.sample_id == null ? null : Number(isolate.sample_id),
+            specimenMode: isolate.specimen_mode || 'tracked',
+            specimenTypeId: isolate.specimen_type_id == null ? null : Number(isolate.specimen_type_id),
+            specimenTypeName: isolate.specimen_type_name || null,
+            specimenCollectedOn: isolate.specimen_collected_on == null
+                ? null
+                : isolate.specimen_collected_on instanceof Date
+                    ? isolate.specimen_collected_on.toISOString().slice(0, 10)
+                    : String(isolate.specimen_collected_on).slice(0, 10),
+            specimenAttested: Number(isolate.specimen_attested) === 1,
+            organismId: Number(isolate.organism_id),
+            identificationMethod: isolate.identification_method,
+            astMethod: isolate.ast_method,
+            interpretiveStandard: isolate.interpretive_standard,
+            standardVersion: isolate.standard_version,
+            results: (currentByIsolate.get(Number(isolate.id)) || []).map((result: any) => ({
+                antibioticId: Number(result.antibiotic_id),
+                micValue: normalizedDecimal(result.mic_value),
+                micOperator: result.mic_operator || null,
+                micUnit: result.mic_unit || null,
+                zoneDiameterMm: normalizedDecimal(result.zone_diameter_mm),
+                classification: result.classification,
+            })),
+        }));
+        const submitted = request.amrIsolates.map((isolate: any) => ({
+            ...isolate,
+            results: [...isolate.results].sort((a: any, b: any) => a.antibioticId - b.antibioticId),
+        }));
+        if (JSON.stringify(stored) !== JSON.stringify(submitted)) return true;
     }
     return false;
 }

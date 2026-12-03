@@ -40,6 +40,7 @@ import RequestAccess from "../security/RequestAcessResult/requestAcess";
 import RolesRepository from "../settings/users/RolesRepository";
 import ImagingResultAuditRepository from "../operations/imaging/ImagingResultAuditRepository";
 import ApplicationSettings from "../application/appsettings/appset";
+import { saveAmrAstSnapshot } from '../operations/amr/AmrAstService';
 import { applyDemographicLimits, getAgeGroup } from "./demographic-limits";
 import { UltrasoundTemplateInput, UltrasoundTemplateRepository } from "../operations/imaging/UltrasoundTemplateRepository";
 import { beginResultSave, recordResultSaveRequest, resultSaveHasChanges, validateResultFields } from './ResultSaveGuard';
@@ -424,14 +425,14 @@ export default class Creator {
                          await recordResultSaveRequest(trx, context, requestBody, save.hash);
                          return;
                     }
-                    const revision = await trx('dbotestresultapproval').where({ ascensionid }).first();
+                    const approval = await trx('dbotestresultapproval').where({ ascensionid }).first();
                     if (requestBody.expected_revision !== undefined &&
-                         (!Number.isSafeInteger(requestBody.expected_revision) || requestBody.expected_revision !== Number(revision?.approval_revision || 0)))
+                         (!Number.isSafeInteger(requestBody.expected_revision) || requestBody.expected_revision !== Number(approval?.approval_revision || 0)))
                          throw Object.assign(new Error('The result has changed. Reload and review the current result before saving your edits.'), { statusCode: 409 });
                     const currentQcWork = await trx('lab_work_assignments').where({ ascensionid }).first('device_id');
                     await new InstrumentMaintenanceService(tenantId).assertAscensionClear(trx, Number(ascensionid));
                     await requireDailyQcAcceptance(tenantId, testid, { branchid: Number(qcBill?.branchid), deviceId: currentQcWork?.device_id || null }, trx);
-                    await invalidateResultApprovals(trx, ascensionid, employeeid);
+                    const revision = await invalidateResultApprovals(trx, ascensionid, employeeid);
 				let previousImagingValues: Record<string, string> = {};
 				if (auditImaging) {
 					const previousRows = await trx("test_results").select("fieldid", "value").where({ ascensionid, testid });
@@ -441,6 +442,7 @@ export default class Creator {
 				}
 
 				await insertUpdate(trx, tenantId, entryFields, testid);
+                    await saveAmrAstSnapshot(trx, Number(ascensionid), revision, Number(employeeid), requestBody.amrIsolates);
                     if (!analyzerDevice) {
                          await AnalyzerResultTransmissionRepository.markManualOverrides(
                               trx, context, entryFields as any[], Number(employeeid),

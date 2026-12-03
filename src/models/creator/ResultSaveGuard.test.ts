@@ -75,7 +75,7 @@ vi.mock("../operations/ascension", () => ({
 import KnexConnection from "../../database/KnexConnections";
 import Creator from "./creator";
 import ApplicationSettings from "../application/appsettings/appset";
-import { validateResultFields } from "./ResultSaveGuard";
+import { resultRequestHash, validateResultFields } from "./ResultSaveGuard";
 
 const field = (fieldid = 10, value = "7") => ({ fieldid, field: "Synthetic parameter", value, originalvalue: value });
 const request = (extra: any = {}) => ({
@@ -97,7 +97,7 @@ function setup(extra: Record<string, any[]> = {}) {
                { id: 4, testid: 3, billingid: 2 },
           ],
           billing: [{ billingid: 2, patientid: 5, branchid: 6 }],
-          test_panels: [{ id: 3 }],
+          testdetails: [{ testid: 3, hasDrugs: 1 }],
           testcreationrules: [
                { id: 10, testid: 3 },
                { id: 11, testid: 3 },
@@ -112,6 +112,14 @@ function setup(extra: Record<string, any[]> = {}) {
           lab_result_approval_events: [{ ascensionid: 1, revision: 0, employeeid: 8 }],
           test_results_audit_log: [{ id: 100, ascensionid: 1, value: "historical synthetic ciphertext" }],
           lab_analyzer_result_transmissions: [],
+          physical_samples: [{ id: 11, billingid: 2, patientid: 5, status: "accepted", sample_type_id: 1, sample_type_name: "Urine" }],
+          test_ascension_samples: [{ id: 11, sample_id: 11, ascension_id: 1, status: "accepted", sample_type_id: 1, sample_type_name: "Urine" }],
+          amr_organisms: [{ id: 4, active: 1 }],
+          drugscategory: [{ id: 1, categoryName: "Antibiotics" }],
+          drugs: [{ id: 8, category: 1 }],
+          amr_ast_isolates: [],
+          amr_ast_results: [],
+          amr_ast_audit: [],
           ...extra,
      });
      // Outside-transaction preflight reads only; all mutations use the transactional adapter.
@@ -151,6 +159,12 @@ beforeEach(() => {
 });
 
 describe("laboratory result save retry integrity (real Creator write path)", () => {
+     const isolate = {
+          sampleId: 11, specimenTypeId: null, specimenTypeName: null, specimenCollectedOn: null, specimenAttested: false,
+          organismId: 4, identificationMethod: "Biochemical", astMethod: "Disk diffusion",
+          interpretiveStandard: "CLSI", standardVersion: "2025",
+          results: [{ antibioticId: 8, micValue: null, micOperator: null, micUnit: null, zoneDiameterMm: "22", classification: "S" }],
+     };
      it("saves when result-entry permission allows it while printing permission independently denies printing", async () => {
           const { store, save } = setup();
           vi.mocked(Creator.prototype.canPrintResult).mockResolvedValue(false);
@@ -487,6 +501,39 @@ describe("laboratory result save retry integrity (real Creator write path)", () 
           expect(one.store.rows("test_results")).toHaveLength(1);
           expect(two.store.rows("test_results")).toHaveLength(1);
           expect(two.store.rows("lab_work_actions")).toHaveLength(1);
+     });
+     it("includes structured isolate AST in the request identity and result revision", async () => {
+          const base = request({ hasDrugs: true, drugs: [], amrIsolates: [isolate] });
+          const changed = { ...base, amrIsolates: [{ ...isolate, results: [{ ...isolate.results[0], zoneDiameterMm: "24", classification: "R" }] }] };
+          expect(resultRequestHash(base)).not.toBe(resultRequestHash(changed));
+          const { save, store } = setup();
+          await expect(save(base)).resolves.toMatchObject({ changed: true });
+          await expect(save(request({ ...changed, expected_revision: 1 }))).resolves.toMatchObject({ changed: true });
+          expect(store.rows("amr_ast_isolates").map(row => row.revision)).toEqual([1, 2]);
+          expect(store.rows("amr_ast_results").map(row => row.classification)).toEqual(["S", "R"]);
+          expect(store.rows("amr_ast_audit").map(row => row.action)).toEqual(["saved", "saved"]);
+          expect(store.rows("dbotestresultapproval")[0]).toMatchObject({ approval_revision: 2, isapproved: 0 });
+     });
+     it("rolls back result, approval and AST audit writes together when the AST audit cannot be saved", async () => {
+          const { save, store, db } = setup();
+          const transaction = db.transaction;
+          db.transaction = (callback: (trx: any) => unknown) => transaction((trx: any) => callback((table: string) => {
+               const query = trx(table);
+               if (table !== "amr_ast_audit") return query;
+               return new Proxy(query, {
+                    get(target, key) {
+                         if (key === "insert") return async () => { throw new Error("AST audit storage unavailable"); };
+                         const value = target[key as keyof typeof target];
+                         return typeof value === "function" ? value.bind(target) : value;
+                    },
+               });
+          }));
+          await expect(save(request({ hasDrugs: true, drugs: [], amrIsolates: [isolate] }))).rejects.toThrow("AST audit storage unavailable");
+          expect(store.rows("test_results")).toEqual([]);
+          expect(store.rows("amr_ast_isolates")).toEqual([]);
+          expect(store.rows("amr_ast_results")).toEqual([]);
+          expect(store.rows("amr_ast_audit")).toEqual([]);
+          expect(store.rows("dbotestresultapproval")[0]).toMatchObject({ approval_revision: 0, isapproved: 1 });
      });
 });
 
