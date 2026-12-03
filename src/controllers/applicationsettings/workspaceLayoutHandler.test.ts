@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import jwt from 'jsonwebtoken';
 
-const mocks = vi.hoisted(() => ({ update: vi.fn(), role: vi.fn(), session: vi.fn() }));
+const mocks = vi.hoisted(() => ({ update: vi.fn(), updateContact: vi.fn(), getContact: vi.fn(), role: vi.fn(), session: vi.fn() }));
 vi.mock('../../models/application/appsettings/appset', () => ({
-     default: class { updateWorkspaceLayout = mocks.update; },
+     default: class {
+          updateWorkspaceLayout = mocks.update;
+          updateRegistrationContactRequirement = mocks.updateContact;
+          getRegistrationContactRequirement = mocks.getContact;
+     },
 }));
 vi.mock('../../hooks/helper', () => ({
      customError: (message: string, statusCode: number, res: any) => res.status(statusCode).send({ status: 'error', statusCode, message }),
@@ -21,14 +25,15 @@ vi.mock('./handler', () => ({
      getApplicationSettings: vi.fn(), getApplicationSettingsBilling: vi.fn(), updateApplicationSettings: vi.fn(),
      updateApplicationBillSettingsHandler: vi.fn(), updateSmsSettings: vi.fn(), getSmsSettings: vi.fn(),
      getEmailPreference: vi.fn(), getGeneralEmailSettings: vi.fn(), updateGeneralEmailSettings: vi.fn(),
-     updateEmailPreference: vi.fn(), resultEntrySettingsUpdateHandler: vi.fn(), updateRegistrationFields: vi.fn(),
-     getRegistrationSettings: vi.fn(), addTax: vi.fn(), getTax: vi.fn(), resultEntrySettingsHandler: vi.fn(),
+     updateEmailPreference: vi.fn(), resultEntrySettingsUpdateHandler: vi.fn(),
+     addTax: vi.fn(), getTax: vi.fn(), resultEntrySettingsHandler: vi.fn(),
      updateTax: vi.fn(), changeTaxStatus: vi.fn(), deleteTax: vi.fn(), getResultSettings: vi.fn(),
      updateResultSettings: vi.fn(), TableFiltering: vi.fn(), columnFiltering: vi.fn(), getCategoryColumns: vi.fn(),
 }));
 
 import router from './route';
 import { updateWorkspaceLayout } from './workspaceLayoutHandler';
+import { getRegistrationContactRequirement, updateRegistrationContactRequirement } from './registrationContactSettingsHandler';
 import { checkTokenExists } from '../../middleware/validateTenancy';
 import { requireOwnerRole } from '../../middleware/authority';
 import { configuration } from '../../hooks/configuration';
@@ -39,6 +44,33 @@ describe('workspace layout PATCH authentication and validation', () => {
      const claims = { tid: 42, employeeid: 9, email: 'admin@example.test', role: 'admin', sid: 'test-session' };
      const response = () => ({
           status: vi.fn().mockReturnThis(), send: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis(),
+     });
+
+     describe('registration contact setting', () => {
+          const path = '/api/v1/applicationsettings/registration/contact-requirement';
+          const response = () => ({ status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() });
+          beforeEach(() => vi.clearAllMocks());
+
+          it('requires authentication for reading and administrator access for updates', () => {
+               const routes = router.stack.filter((layer: any) => layer.route?.path === path).map((layer: any) => layer.route);
+               const get = routes.find((route: any) => route.methods.get);
+               const put = routes.find((route: any) => route.methods.put);
+               expect(get.stack.map((layer: any) => layer.handle)).toEqual([checkTokenExists, getRegistrationContactRequirement]);
+               expect(put.stack.map((layer: any) => layer.handle)).toEqual([checkTokenExists, requireOwnerRole, updateRegistrationContactRequirement]);
+          });
+
+          it('writes only a boolean value for the authenticated tenant', async () => {
+               mocks.updateContact.mockResolvedValue(true);
+               const req = { authUser: { tenantId: 42 }, query: { tenantId: '99' }, body: { requirePatientContactNumber: true } } as any;
+               const res = response();
+               await updateRegistrationContactRequirement(req, res as any);
+               expect(mocks.updateContact).toHaveBeenCalledWith(42, true);
+               expect(res.status).toHaveBeenCalledWith(200);
+               req.body.requirePatientContactNumber = 'false';
+               await updateRegistrationContactRequirement(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(400);
+               expect(mocks.updateContact).toHaveBeenCalledOnce();
+          });
      });
      const request = (workspaceLayout: unknown = 'zoho', token = jwt.sign(claims, 'layout-test-signing-key')) => ({
           path, method: 'PATCH', query: { tenantId: '42' },

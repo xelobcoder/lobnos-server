@@ -60,6 +60,7 @@ export type ApplicationSettingsData = {
      withnessRefund: number;
      smsActivated: number;
      allowScientistToRegisterClient: numberBoolean;
+     requirePatientContactNumber?: numberBoolean;
      homeCollectionPromptEnabled?: numberBoolean;
      resultDeliveryPromptEnabled?: numberBoolean;
      pinOnResultEntry: number;
@@ -134,10 +135,3 @@ export const  enum AppError {
      failed = "operation failed",
      success = "success",
 }
-
-
-
-export type IupdateRegisFields = {
-     fields: string;
-     employeeid: number;
-};

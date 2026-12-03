@@ -57,7 +57,9 @@ class Appointment {
 	}
 
 	private practitionerId(value: unknown): number | null {
-		const raw = value && typeof value === "object" ? (value as any).employeeid : value;
+		const raw = typeof value === "object" && value !== null && "employeeid" in value
+			? value.employeeid
+			: value;
 		const id = Number(raw);
 		return Number.isSafeInteger(id) && id > 0 ? id : null;
 	}
@@ -128,6 +130,10 @@ class Appointment {
 	public async createAppointment(tenantId: number, data: TAppointment) {
 		try {
 			const { duration, appointment_date, appointment_time, inviteMethod, purpose, title, preference, practioner, location } = data;
+			const practitionerEmployeeId = this.practitionerId(practioner);
+			if (!practitionerEmployeeId) {
+				throw new AppointmentValidationError("A valid healthcare practitioner is required");
+			}
 			const links = resolveCreateLinks(data as unknown as Record<string, unknown>);
 			const serviceIds = parseServiceIds((data as any).service_ids) ?? [];
 			assertServicesAllowed(links.appointment_type, serviceIds);
@@ -135,7 +141,7 @@ class Appointment {
 			await this.assertServicesExist(tenantId, links.appointment_type, serviceIds);
 			const normalizedAppointmentDate = this.normalizeDateOnly(appointment_date);
 			await this.assertNoDuplicateBooking(tenantId, links, normalizedAppointmentDate, appointment_time);
-			if (!(await this.isAppointmentTimeAvailable(tenantId, normalizedAppointmentDate, appointment_time, this.practitionerId(practioner)))) return false;
+			if (!(await this.isAppointmentTimeAvailable(tenantId, normalizedAppointmentDate, appointment_time, practitionerEmployeeId))) return false;
 			// service_ids is only written when supplied so legacy inserts keep their exact shape.
 			const serviceColumn = serviceIds.length ? ",service_ids" : "";
 			const createQuery = `INSERT INTO appointments(patientid,duration,appointment_time,appointment_date,inviteMethod,purpose,title,preference,practioner,location,appointment_type,lead_id,billingid${serviceColumn}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?${serviceIds.length ? ",?" : ""})`;
@@ -148,7 +154,7 @@ class Appointment {
 				purpose,
 				title,
 				preference,
-				practioner,
+				practitionerEmployeeId,
 				location,
 				links.appointment_type,
 				links.lead_id,

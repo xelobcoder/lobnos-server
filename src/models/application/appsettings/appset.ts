@@ -8,14 +8,11 @@ import {
 	q_get_sms_settings,
 	q_truncateEmailPreference,
 	q_update_email_preference,
-	q_registration_settings,
-	q_update_reg_fields,
-	q_insert_reg_settings,
 	q_general_email_settings,
 	q_truncateGeneralSettings,
 } from "./queries";
 
-import { AppError, ApplicationBillSettings, ApplicationSettingsData, AppSetting, connectedServices, EmailPreference, IupdateRegisFields, jsonify } from "./Type";
+import { AppError, ApplicationBillSettings, ApplicationSettingsData, AppSetting, connectedServices, EmailPreference, jsonify } from "./Type";
 
 import { promisifyQuery, rowAffected } from "../../../hooks/helper";
 import KnexConnection from "../../../database/KnexConnections";
@@ -29,6 +26,7 @@ import { DEFAULT_BILLING_SETTINGS, parseBillingSettings } from './billingSetting
 import { ensureGeographyColumns } from '../../geography/FacilityLocation';
 import { GeographyService } from '../../geography/GeographyService';
 import { DEFAULT_COUNTRY_ISO } from '../../geography/WestAfricaGeographyData';
+import { up as migrateRegistrationContactRequirement } from '../../../cron/command-line-tool-database/migrations/20261206_registration_contact_requirement';
 
 
 
@@ -63,6 +61,7 @@ export default class ApplicationSettings {
 			record.workspaceLayout = isWorkspaceLayout(record.workspaceLayout) ? record.workspaceLayout : 'classic';
 			record.billingLayout = isBillingLayout(record.billingLayout) ? record.billingLayout : 'multi-compact';
 			record.labCheckoutMode = isLabCheckoutMode(record.labCheckoutMode) ? record.labCheckoutMode : 'direct';
+			record.requirePatientContactNumber = Number(record.requirePatientContactNumber ?? 0) === 1 ? 1 : 0;
 			record.services = record?.services != null ? jsonify
 				(record.services) : null
 			record.smsSettings = record?.smsSettings != null ? jsonify
@@ -92,6 +91,24 @@ export default class ApplicationSettings {
 			// Settings require regional codes and SMS configuration; do not fabricate a partial row.
 			if (!existing) return false;
 			await trx('applicationsettings').where({ keyid: 1 }).update({ workspaceLayout });
+			return true;
+		});
+	}
+
+	public async getRegistrationContactRequirement(tenantId: number): Promise<boolean> {
+		const settings = await this.getAllAppSettings(tenantId);
+		if (!settings) throw new Error('Application settings are unavailable');
+		return Number(settings.requirePatientContactNumber ?? 0) === 1;
+	}
+
+	public async updateRegistrationContactRequirement(tenantId: number, required: boolean): Promise<boolean> {
+		if (typeof required !== 'boolean') throw new Error('requirePatientContactNumber must be a boolean');
+		const connection = await KnexConnection(tenantId);
+		await migrateRegistrationContactRequirement(connection);
+		return connection.transaction(async trx => {
+			const existing = await trx('applicationsettings').where({ keyid: 1 }).forUpdate().first('keyid');
+			if (!existing) return false;
+			await trx('applicationsettings').where({ keyid: 1 }).update({ requirePatientContactNumber: required ? 1 : 0 });
 			return true;
 		});
 	}
@@ -375,33 +392,6 @@ export default class ApplicationSettings {
 		return outcome ? AppError.success : AppError.failed;
 	}
 
-	async getRegistrationSettings(tenantId: number) {
-		return await promisifyQuery(tenantId, q_registration_settings);
-	}
-
-	async updateRegisFields(tenantId: number, id: number, data: string, employeeid: number): Promise<boolean> {
-		return rowAffected(await promisifyQuery(tenantId, q_update_reg_fields, [data, employeeid, id]));
-	}
-
-	async insertRegistrationSettings(tenantId: number, fields: string, employeeid: number): Promise<boolean> {
-		return rowAffected(await promisifyQuery(tenantId, q_insert_reg_settings, [JSON.stringify(fields), employeeid]));
-	}
-
-	async updateRegistrationFields(tenantId: number, data: IupdateRegisFields): Promise<boolean> {
-		const { fields, employeeid } = data;
-
-		if (!fields || !employeeid) {
-			throw new ReferenceError("fields or employeeid not provided");
-		}
-
-		const previous = await this.getRegistrationSettings(tenantId);
-		if (previous.length > 0) {
-			const fieldid = previous[0]["id"];
-			return await this.updateRegisFields(tenantId, fieldid, JSON.stringify(fields), employeeid);
-		} else {
-			return await this.insertRegistrationSettings(tenantId, fields, employeeid);
-		}
-	}
 	async getGeneralEmailSettings(tenantId: number) {
 		return await promisifyQuery(tenantId, q_general_email_settings);
 	}

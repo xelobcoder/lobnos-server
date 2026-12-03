@@ -111,10 +111,11 @@ export class AppointmentNotificationService {
                               result.channels!.sms = { status: 'skipped', reason: 'Valid patient reference is required for SMS' };
                               continue;
                          }
-                         const template = settings?.default_template_id
-                              ? await this.templates.findById(settings.default_template_id)
-                              : await this.templates.findActiveForEvent(event.id as number);
-                         if (!template?.is_active || template.event_id !== event.id || !template.plain_body) {
+                         const template = settings?.default_sms_template_id
+                             ? await this.templates.findById(settings.default_sms_template_id)
+                             : await this.templates.findActiveForEvent(event.id as number, 'sms');
+                         if (!template?.is_active || template.event_id !== event.id
+                             || template.channel !== 'sms' || !template.plain_body) {
                               throw new Error('No active SMS text template');
                          }
                          const body = context.appointment_sms_shared === true ? SHARED_APPOINTMENT_SMS_BODY

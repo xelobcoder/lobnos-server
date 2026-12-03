@@ -36,6 +36,20 @@ describe("Appointment.createAppointment", () => {
 		expect(calls().some((c) => /FROM (leads|billing)/.test(c.sql))).toBe(false);
 	});
 
+	it("normalizes a practitioner object to its employee ID and rejects objects without one", async () => {
+		respond((sql) => (sql.startsWith("INSERT") ? { insertId: 14 } : []));
+		await new Appointment(1).createAppointment(3, {
+			...base, patientid: 9, practioner: { employeeid: 4, username: "Dr Test" },
+		} as any);
+		expect(insertCall()!.values[8]).toBe(4);
+
+		mocks.query.mockReset();
+		await expect(new Appointment(1).createAppointment(3, {
+			...base, patientid: 9, practioner: { username: "Dr Test" },
+		} as any)).rejects.toThrow("A valid healthcare practitioner is required");
+		expect(mocks.query).not.toHaveBeenCalled();
+	});
+
 	it("creates lead-only appointments after verifying the lead in the same tenant", async () => {
 		respond((sql) => (sql.includes("FROM leads") ? [{ id: 5 }] : sql.startsWith("INSERT") ? { insertId: 12 } : []));
 		await new Appointment(1).createAppointment(3, { ...base, lead_id: 5, appointment_type: "follow_up" } as any);

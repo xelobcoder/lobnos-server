@@ -24,13 +24,17 @@ export class NotificationTemplateService {
      async createTemplate(dto: CreateNotificationTemplateDto) {
           const event = await this.eventsRepo.findByCode(dto.eventCode);
           if (!event) throw new Error('Notification event not found');
+          const subject = dto.channel === 'email' ? dto.subject : '';
+          const htmlBody = dto.channel === 'email' ? dto.htmlBody || null : null;
+          const plainBody = dto.plainBody || null;
 
           const templateId = await this.templatesRepo.create({
                event_id: event.id as number,
+               channel: dto.channel,
                template_name: dto.templateName,
-               subject: dto.subject,
-               html_body: dto.htmlBody || null,
-               plain_body: dto.plainBody || null,
+               subject,
+               html_body: htmlBody,
+               plain_body: plainBody,
                is_system: false,
                is_default: dto.isDefault,
                is_active: dto.isActive,
@@ -41,9 +45,10 @@ export class NotificationTemplateService {
           await this.versionsRepo.create({
                template_id: templateId,
                version: 1,
-               subject: dto.subject,
-               html_body: dto.htmlBody || null,
-               plain_body: dto.plainBody || null,
+               channel: dto.channel,
+               subject,
+               html_body: htmlBody,
+               plain_body: plainBody,
                changed_by: dto.createdBy ?? null,
           });
 
@@ -53,6 +58,16 @@ export class NotificationTemplateService {
      async updateTemplate(id: number, dto: UpdateNotificationTemplateDto) {
           const current = await this.templatesRepo.findById(id);
           if (!current) throw new Error('Template not found');
+          const channel = current.channel || 'email';
+          const subject = dto.subject ?? current.subject;
+          const htmlBody = dto.htmlBody !== undefined ? dto.htmlBody : current.html_body ?? null;
+          const plainBody = dto.plainBody !== undefined ? dto.plainBody : current.plain_body ?? null;
+          if (channel === 'email' && (!subject.trim() || !(htmlBody?.trim() || plainBody?.trim()))) {
+               throw new Error('Email templates require a subject and HTML or plain-text content.');
+          }
+          if (channel === 'sms' && !plainBody?.trim()) {
+               throw new Error('SMS templates require message text.');
+          }
 
           const payload = {
                ...(dto.templateName !== undefined ? { template_name: dto.templateName } : {}),
@@ -70,9 +85,10 @@ export class NotificationTemplateService {
           await this.versionsRepo.create({
                template_id: id,
                version,
-               subject: dto.subject ?? current.subject,
-               html_body: dto.htmlBody ?? current.html_body ?? null,
-               plain_body: dto.plainBody ?? current.plain_body ?? null,
+               channel,
+               subject,
+               html_body: htmlBody,
+               plain_body: plainBody,
                changed_by: dto.updatedBy ?? null,
           });
 

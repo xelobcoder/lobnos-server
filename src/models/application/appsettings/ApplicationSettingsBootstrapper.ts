@@ -3,6 +3,7 @@ import { up as migrateWorkspaceLayout } from '../../../cron/command-line-tool-da
 import { up as migrateWorkspaceRibbon } from '../../../cron/command-line-tool-database/migrations/20261012_workspace_ribbon';
 import { up as migrateWorkspacePortal } from '../../../cron/command-line-tool-database/migrations/20261018_workspace_portal';
 import { up as migrateRegistrationPrompts } from '../../../cron/command-line-tool-database/migrations/20261018_registration_prompt_settings';
+import { up as migrateRegistrationContactRequirement } from '../../../cron/command-line-tool-database/migrations/20261206_registration_contact_requirement';
 import { up as migrateStaffPinSecurity } from '../../../cron/command-line-tool-database/migrations/20261018_staff_pin_security';
 import { up as migrateBillingLayout } from '../../../cron/command-line-tool-database/migrations/20261025_billing_layout';
 import RegionsDistrictsRepository from './repositories/regions-districts-repo';
@@ -26,6 +27,7 @@ export async function bootstrapApplicationSettings(tenantId = 1): Promise<void> 
      await migrateWorkspaceRibbon(connection);
      await migrateWorkspacePortal(connection);
      await migrateRegistrationPrompts(connection);
+     await migrateRegistrationContactRequirement(connection);
      await migrateStaffPinSecurity(connection);
      await migrateBillingLayout(connection);
 

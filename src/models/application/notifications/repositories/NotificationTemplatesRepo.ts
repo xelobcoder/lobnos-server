@@ -11,7 +11,7 @@ export class NotificationTemplatesRepo {
 
      async create(data: NotificationTemplateRecord): Promise<number> {
           const connection = await this.connection;
-          const result = await connection(this.tableName).insert(data);
+          const result = await connection(this.tableName).insert({ ...data, channel: data.channel || 'email' });
           return Array.isArray(result) ? Number(result[0]) : Number(result);
      }
 
@@ -41,11 +41,11 @@ export class NotificationTemplatesRepo {
           return query;
      }
 
-     async findActiveForEvent(eventId: number): Promise<NotificationTemplateRecord | null> {
+     async findActiveForEvent(eventId: number, channel: 'email' | 'sms' = 'email'): Promise<NotificationTemplateRecord | null> {
           const connection = await this.connection;
 
           const systemDefault = await connection(this.tableName)
-               .where({ event_id: eventId, is_system: true, is_active: true })
+               .where({ event_id: eventId, channel, is_system: true, is_active: true })
                .orderBy('is_default', 'desc')
                .orderBy('updated_at', 'desc')
                .first();
@@ -53,7 +53,7 @@ export class NotificationTemplatesRepo {
           if (systemDefault) return systemDefault;
 
           const fallback = await connection(this.tableName)
-               .where({ event_id: eventId, is_active: true })
+               .where({ event_id: eventId, channel, is_active: true })
                .orderBy('is_default', 'desc')
                .orderBy('updated_at', 'desc')
                .first();
@@ -61,10 +61,10 @@ export class NotificationTemplatesRepo {
           return fallback || null;
      }
 
-     async findSystemDefaultForEvent(eventId: number): Promise<NotificationTemplateRecord | null> {
+     async findSystemDefaultForEvent(eventId: number, channel: 'email' | 'sms' = 'email'): Promise<NotificationTemplateRecord | null> {
           const connection = await this.connection;
           const row = await connection(this.tableName)
-               .where({ event_id: eventId, is_system: true, is_default: true })
+               .where({ event_id: eventId, channel, is_system: true, is_default: true })
                .orderBy('updated_at', 'desc')
                .first();
 

@@ -9,7 +9,7 @@ import ResultSettings from "../../models/application/appsettings/result-settings
 import { OperationsFailures } from "../../models/operations/types";
 import ApplicationSettings, { ApplicationSettingsGeographyError } from "./../../models/application/appsettings/appset";
 import { responseError, customError } from "../../hooks/helper";
-import { ApplicationBillSettings, ApplicationSettingsData, EmailPreference, IupdateRegisFields } from "../../models/application/appsettings/Type";
+import { ApplicationBillSettings, ApplicationSettingsData, EmailPreference } from "../../models/application/appsettings/Type";
 import { isBillingLayout } from '../../models/application/appsettings/billingLayout';
 import { CustomerBillingInit } from "../../models/billing/multi/initCustomerBilling";
 import { EntityType } from "../../models/billing/multi/billing_shared_types";
@@ -147,41 +147,6 @@ export const updateEmailPreference = (request: Request<{}, {}, EmailPreference, 
 		response.send(updated);
 	} catch (err) {
 		responseError(response);
-	}
-};
-
-export const updateRegistrationFields = async (request: Request<{}, {}, IupdateRegisFields, { tenantId: number }>, response: Response) => {
-	try {
-		const tenantId = parseInt(request.query.tenantId.toString())
-		const result = await appsettings.updateRegistrationFields(tenantId, request.body);
-		if (result === true) {
-			response.send({ message: "fields updated successfully", statusCode: 200, status: "success" });
-		} else {
-			response.send({ message: "fields update failed", statusCode: "error", status: "error" });
-		}
-	} catch (err) {
-		logger.error(err);
-		responseError(response);
-	}
-};
-
-export const getRegistrationSettings = async (req: Request<{}, {}, {}, { tenantId: number }>, res: Response) => {
-	try {
-		const tenantId = parseInt(req.query.tenantId.toString())
-		let result = await appsettings.getRegistrationSettings(tenantId);
-		if (result.length > 0) {
-			result = result[0]["fields"];
-			if (result !== "{}") {
-				res.send(JSON.parse(result));
-			}
-			else {
-				res.send(result);
-			}
-		} else {
-			res.send({});
-		}
-	} catch (err) {
-		responseError(res);
 	}
 };
 

@@ -14,11 +14,17 @@ describe('appointment lifecycle routing', () => {
                patient_email: 'patient@example.test', patient_phone: '+233200000001',
                appointment_invite_method: 'both', appointment_preference: 'morning',
           };
-          settings = { email_enabled: true, sms_enabled: true, in_app_enabled: true, default_template_id: 9 };
+          settings = {
+               email_enabled: true, sms_enabled: true, in_app_enabled: true,
+               default_template_id: 9, default_sms_template_id: 10,
+          };
           events = { findByCode: vi.fn(async () => ({ id: 2, is_active: true })) };
           settingsRepo = { findByEventId: vi.fn(async () => settings) };
           templates = {
-               findById: vi.fn(async () => ({ id: 9, event_id: 2, is_active: true, plain_body: '{{event_code}}: {{appointment_id}}' })),
+               findById: vi.fn(async (id: number) => ({
+                    id, event_id: 2, channel: id === 10 ? 'sms' : 'email',
+                    is_active: true, plain_body: '{{event_code}}: {{appointment_id}}',
+               })),
                findActiveForEvent: vi.fn(),
           };
           contexts = { resolveEventContext: vi.fn(async () => context) };
@@ -49,7 +55,7 @@ describe('appointment lifecycle routing', () => {
                targetIds: [{ id: 12, phone: '+233200000001' }], sendType: 'immediate', createdBy: 4,
           }, 7);
           expect(result).toMatchObject({ success: true, notificationQueueId: 51, emailQueueId: 61, smsJobId: 71, notificationId: 81 });
-          expect(templates.findById).toHaveBeenCalledWith(9);
+          expect(templates.findById).toHaveBeenCalledWith(10);
      });
 
      it.each([
@@ -150,10 +156,15 @@ describe('appointment lifecycle routing', () => {
           expect(inApp).not.toHaveBeenCalled();
      });
 
-     it('refuses an inactive or cross-event configured text template', async () => {
-          templates.findById.mockResolvedValue({ id: 9, event_id: 99, is_active: true, plain_body: 'wrong' });
+     it('refuses an inactive, cross-event or wrong-channel configured SMS template', async () => {
+          templates.findById.mockResolvedValue({ id: 10, event_id: 99, channel: 'sms', is_active: true, plain_body: 'wrong' });
           const result = await service.dispatch('APPOINTMENT_CREATED', { appointmentId: 31 }, 4, undefined, inApp);
           expect(result.channels?.sms.status).toBe('failed');
+          expect(sms.createJob).not.toHaveBeenCalled();
+
+          templates.findById.mockResolvedValue({ id: 10, event_id: 2, channel: 'email', is_active: true, plain_body: 'wrong' });
+          const wrongChannelResult = await service.dispatch('APPOINTMENT_CREATED', { appointmentId: 31 }, 4, undefined, inApp);
+          expect(wrongChannelResult.channels?.sms.status).toBe('failed');
           expect(sms.createJob).not.toHaveBeenCalled();
      });
      it('continues email routing if SMS job creation fails', async () => {

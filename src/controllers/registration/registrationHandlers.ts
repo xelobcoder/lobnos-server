@@ -16,6 +16,8 @@ import EmergencyPatientRepo from "../../models/patients/respositories/emmergency
 import KnexConnection from "../../database/KnexConnections";
 import { TiifuWorkingClass } from "../../database/TiifuWorkingClass";
 import { NotificationDispatcher } from "../../models/application/notifications/services/NotificationDispatcher";
+import ApplicationSettings from '../../models/application/appsettings/appset';
+import { isRegistrationContactMissing } from '../../models/registration/registrationContactPolicy';
 
 function invalidContactOwnership(data: Partial<ICreateNewPatient>) {
 	const relationship = data.contact_relationship;
@@ -32,6 +34,10 @@ export const addNewPatient = async (request: Request, res: Response) => {
 		if (!actor) return customError('Authentication required', 401, res);
 		if (['patient', 'clinician'].includes(normalizeRole(actor.role))) {
 			return customError('Staff registration access is required', 403, res);
+		}
+		const requiresContact = await new ApplicationSettings().getRegistrationContactRequirement(actor.tenantId);
+		if (isRegistrationContactMissing(requiresContact, request.body)) {
+			return customError('A patient or representative contact number is required for registration', 400, res);
 		}
 		if (invalidContactOwnership(request.body)) return customError('Check primary and backup contact ownership', 400, res);
 		await Registration.addNewPatient(actor.tenantId, request, res);

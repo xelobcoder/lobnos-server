@@ -13,7 +13,7 @@ export type TAppointment = {
   preference: string;
   inviteMethod: string;
   duration: number;
-  practioner: practioner;
+  practioner: number | practioner;
   appointment_date: string;
   /** Controlled values: see APPOINTMENT_TYPES in appointmentValidation.ts. Defaults to "consultation". */
   appointment_type?: "consultation" | "laboratory" | "ultrasound" | "follow_up" | null;

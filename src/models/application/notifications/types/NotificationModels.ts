@@ -23,6 +23,7 @@ export interface NotificationEventRecord {
 export interface NotificationTemplateRecord {
      id?: number;
      event_id: number;
+     channel?: 'email' | 'sms';
      template_name: string;
      subject: string;
      html_body?: string | null;
@@ -56,6 +57,7 @@ export interface NotificationEventSettingRecord {
      whatsapp_enabled: boolean;
      in_app_enabled: boolean;
      default_template_id?: number | null;
+     default_sms_template_id?: number | null;
      created_at?: Date;
      updated_at?: Date;
 }
@@ -75,6 +77,7 @@ export interface NotificationTemplateVersionRecord {
      id?: number;
      template_id: number;
      version: number;
+     channel?: 'email' | 'sms';
      subject: string;
      html_body?: string | null;
      plain_body?: string | null;

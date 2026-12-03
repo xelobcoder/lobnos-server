@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
-export const CreateNotificationTemplateSchema = z.object({
+const NotificationTemplateFields = z.object({
      eventCode: z.string().min(1).max(100),
+     channel: z.enum(['email', 'sms']).optional().default('email'),
      templateName: z.string().min(1).max(255),
-     subject: z.string().min(1).max(500),
+     subject: z.string().max(500).optional().default(''),
      htmlBody: z.string().optional().nullable(),
      plainBody: z.string().optional().nullable(),
      isDefault: z.boolean().optional().default(false),
@@ -11,9 +12,24 @@ export const CreateNotificationTemplateSchema = z.object({
      createdBy: z.number().int().nonnegative().optional().nullable(),
 });
 
-export const UpdateNotificationTemplateSchema = CreateNotificationTemplateSchema.partial().omit({
+export const CreateNotificationTemplateSchema = NotificationTemplateFields.superRefine((value, context) => {
+     if (value.channel === 'email') {
+          if (!value.subject.trim()) {
+               context.addIssue({ code: z.ZodIssueCode.custom, path: ['subject'], message: 'Email subject is required' });
+          }
+          if (!(value.htmlBody?.trim() || value.plainBody?.trim())) {
+               context.addIssue({ code: z.ZodIssueCode.custom, path: ['htmlBody'], message: 'Email HTML or plain-text content is required' });
+          }
+     }
+     if (value.channel === 'sms' && !value.plainBody?.trim()) {
+          context.addIssue({ code: z.ZodIssueCode.custom, path: ['plainBody'], message: 'SMS message text is required' });
+     }
+});
+
+export const UpdateNotificationTemplateSchema = NotificationTemplateFields.partial().omit({
      eventCode: true,
      createdBy: true,
+     channel: true,
 }).extend({
      updatedBy: z.number().int().nonnegative().optional().nullable(),
 });
@@ -28,6 +44,7 @@ export const UpdateNotificationEventSettingsSchema = z.object({
      whatsappEnabled: z.boolean().optional(),
      inAppEnabled: z.boolean().optional(),
      defaultTemplateId: z.number().int().positive().optional().nullable(),
+     defaultSmsTemplateId: z.number().int().positive().optional().nullable(),
 });
 
 export const TriggerNotificationSchema = z.object({

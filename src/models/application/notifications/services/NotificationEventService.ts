@@ -41,14 +41,23 @@ export class NotificationEventService {
           whatsappEnabled?: boolean;
           inAppEnabled?: boolean;
           defaultTemplateId?: number | null;
+          defaultSmsTemplateId?: number | null;
      }) {
           const event = await this.eventsRepo.findByCode(eventCode);
           if (!event) throw new Error('Notification event not found');
 
           if (data.defaultTemplateId != null) {
                const template = await new NotificationTemplatesRepo(this.tenantId).findById(data.defaultTemplateId);
-               if (!template || Number(template.event_id) !== Number(event.id) || !Number(template.is_active)) {
-                    throw new Error('Select an active template belonging to this event.');
+               if (!template || (template.channel || 'email') !== 'email'
+                    || Number(template.event_id) !== Number(event.id) || !Number(template.is_active)) {
+                    throw new Error('Select an active email template belonging to this event.');
+               }
+          }
+          if (data.defaultSmsTemplateId != null) {
+               const template = await new NotificationTemplatesRepo(this.tenantId).findById(data.defaultSmsTemplateId);
+               if (!template || template.channel !== 'sms'
+                    || Number(template.event_id) !== Number(event.id) || !Number(template.is_active)) {
+                    throw new Error('Select an active SMS template belonging to this event.');
                }
           }
 
@@ -58,6 +67,7 @@ export class NotificationEventService {
                ...(data.whatsappEnabled !== undefined ? { whatsapp_enabled: data.whatsappEnabled } : {}),
                ...(data.inAppEnabled !== undefined ? { in_app_enabled: data.inAppEnabled } : {}),
                ...(data.defaultTemplateId !== undefined ? { default_template_id: data.defaultTemplateId } : {}),
+               ...(data.defaultSmsTemplateId !== undefined ? { default_sms_template_id: data.defaultSmsTemplateId } : {}),
           });
 
           return this.settingsRepo.findByEventId(event.id as number);

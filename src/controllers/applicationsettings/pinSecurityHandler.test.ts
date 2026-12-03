@@ -14,8 +14,8 @@ vi.mock('./handler', () => ({
      getApplicationSettings: vi.fn(), getApplicationSettingsBilling: vi.fn(), updateApplicationSettings: vi.fn(),
      updateApplicationBillSettingsHandler: vi.fn(), updateSmsSettings: vi.fn(), getSmsSettings: vi.fn(),
      getEmailPreference: vi.fn(), getGeneralEmailSettings: vi.fn(), updateGeneralEmailSettings: vi.fn(),
-     updateEmailPreference: vi.fn(), resultEntrySettingsUpdateHandler: vi.fn(), updateRegistrationFields: vi.fn(),
-     getRegistrationSettings: vi.fn(), addTax: vi.fn(), getTax: vi.fn(), resultEntrySettingsHandler: vi.fn(),
+     updateEmailPreference: vi.fn(), resultEntrySettingsUpdateHandler: vi.fn(),
+     addTax: vi.fn(), getTax: vi.fn(), resultEntrySettingsHandler: vi.fn(),
      updateTax: vi.fn(), changeTaxStatus: vi.fn(), deleteTax: vi.fn(), getResultSettings: vi.fn(),
      updateResultSettings: vi.fn(), TableFiltering: vi.fn(), columnFiltering: vi.fn(), getCategoryColumns: vi.fn(),
 }));

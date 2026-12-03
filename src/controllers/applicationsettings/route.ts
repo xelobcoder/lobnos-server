@@ -4,6 +4,7 @@ import { checkTokenExists } from '../../middleware/validateTenancy';
 import { requireOwnerRole } from '../../middleware/authority';
 import { getPinSecurityPolicy, updatePinSecurityPolicy, listStaffPinSecurity, resetStaffPinAttempts } from './pinSecurityHandler';
 import { updateWorkspaceLayout } from './workspaceLayoutHandler';
+import { getRegistrationContactRequirement, updateRegistrationContactRequirement } from './registrationContactSettingsHandler';
 import { getSmsProviderSettings, updateSmsProviderSettings } from '../sms/SmsProviderSettingsController';
 import {
   getApplicationSettings,
@@ -17,8 +18,6 @@ import {
   updateGeneralEmailSettings,
   updateEmailPreference,
   resultEntrySettingsUpdateHandler,
-  updateRegistrationFields,
-  getRegistrationSettings,
   addTax,
   getTax,
   resultEntrySettingsHandler,
@@ -41,6 +40,8 @@ router.put("/api/v1/applicationsettings/pin-security", checkTokenExists, require
 router.get("/api/v1/applicationsettings/pin-security/staff", checkTokenExists, requireOwnerRole, listStaffPinSecurity);
 router.post("/api/v1/applicationsettings/pin-security/staff/:employeeid/reset", checkTokenExists, requireOwnerRole, resetStaffPinAttempts);
 router.patch("/api/v1/applicationsettings/workspace-layout", checkTokenExists, requireOwnerRole, updateWorkspaceLayout);
+router.get("/api/v1/applicationsettings/registration/contact-requirement", checkTokenExists, getRegistrationContactRequirement);
+router.put("/api/v1/applicationsettings/registration/contact-requirement", checkTokenExists, requireOwnerRole, updateRegistrationContactRequirement);
 router.get("/api/v1/applicationsettings", getApplicationSettings);
 router.put("/api/v1/applicationsettings/updates/billingsettings", updateApplicationBillSettingsHandler);
 router.get("/api/v1/applicationsettings/target/:target", getApplicationSettings);
@@ -55,8 +56,6 @@ router.get("/api/v1/applicationssettings/emailpreference", getEmailPreference);
 router.get("/api/v1/applicationssettings/email/emailsettings", getGeneralEmailSettings);
 router.put("/api/v1/applicationssettings/email/emailsettings", updateGeneralEmailSettings);
 router.post("/api/v1/applicationssettings/emailpreference", updateEmailPreference);
-router.post("/api/v1/applicationsettings/registration/fields", updateRegistrationFields);
-router.get("/api/v1/applicationsettings/registration/fields", getRegistrationSettings);
 router.post("/api/v1/application/tax", addTax);
 router.get("/api/v1/application/tax", getTax);
 router.put("/api/v1/application/tax", updateTax);

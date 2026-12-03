@@ -401,6 +401,7 @@ export class NotificationEventContextService {
                if (!existingTemplate) {
                     const templateId = await this.templatesRepo.create({
                          event_id: event.id as number,
+                         channel: 'email',
                          template_name: definition.template.template_name,
                          subject: definition.template.subject,
                          html_body: definition.template.html_body,
@@ -415,6 +416,7 @@ export class NotificationEventContextService {
                     await this.versionsRepo.create({
                          template_id: templateId,
                          version: 1,
+                         channel: 'email',
                          subject: definition.template.subject,
                          html_body: definition.template.html_body,
                          plain_body: definition.template.plain_body,

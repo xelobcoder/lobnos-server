@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ connection: vi.fn(), query: vi.fn(), migrateBillingLayout: vi.fn(), bootstrap: vi.fn() }));
+const mocks = vi.hoisted(() => ({ connection: vi.fn(), query: vi.fn(), migrateBillingLayout: vi.fn(), migrateRegistrationContactRequirement: vi.fn(), bootstrap: vi.fn() }));
 vi.mock('../../../database/KnexConnections', () => ({ default: mocks.connection }));
 vi.mock('../../../hooks/helper', () => ({ promisifyQuery: mocks.query }));
 vi.mock('./services/regions-districts-service', () => ({ default: class {} }));
 vi.mock('./ApplicationSettingsBootstrapper', () => ({ bootstrapApplicationSettings: mocks.bootstrap }));
 vi.mock('../../../cron/command-line-tool-database/migrations/20261025_billing_layout', () => ({
      up: mocks.migrateBillingLayout,
+}));
+vi.mock('../../../cron/command-line-tool-database/migrations/20261206_registration_contact_requirement', () => ({
+     up: mocks.migrateRegistrationContactRequirement,
 }));
 
 import ApplicationSettings from './appset';
@@ -16,6 +19,7 @@ describe('workspace layout settings', () => {
      beforeEach(() => {
           vi.clearAllMocks();
           mocks.migrateBillingLayout.mockResolvedValue(undefined);
+          mocks.migrateRegistrationContactRequirement.mockResolvedValue(undefined);
      });
 
      it.each(['classic', 'zoho', 'claude', 'ribbon', 'slack', 'portal'])('accepts %s', value => {
@@ -69,6 +73,25 @@ describe('workspace layout settings', () => {
           mocks.connection.mockResolvedValue(t.db);
           await expect(new ApplicationSettings().updateWorkspaceLayout(42, 'claude')).resolves.toBe(false);
           expect(t.builder.update).not.toHaveBeenCalled();
+     });
+     it.each([true, false])('stores whether a facility requires a patient contact number: %s', async required => {
+          const t = tenant();
+          mocks.connection.mockResolvedValue(t.db);
+          await expect(new ApplicationSettings().updateRegistrationContactRequirement(42, required)).resolves.toBe(true);
+          expect(mocks.migrateRegistrationContactRequirement).toHaveBeenCalledWith(t.db);
+          expect(t.builder.update).toHaveBeenCalledWith({ requirePatientContactNumber: required ? 1 : 0 });
+     });
+     it('rejects invalid contact requirement values before opening a connection', async () => {
+          await expect(new ApplicationSettings().updateRegistrationContactRequirement(42, 'false' as any)).rejects.toThrow('requirePatientContactNumber must be a boolean');
+          expect(mocks.connection).not.toHaveBeenCalled();
+     });
+     it('defaults legacy facilities to optional contact numbers', async () => {
+          mocks.query.mockResolvedValue([{ keyid: 1, country_code: 'GH', billingsettings: '{"hasNightAdjustment":false}' }]);
+          await expect(new ApplicationSettings().getRegistrationContactRequirement(42)).resolves.toBe(false);
+     });
+     it('reads the required contact setting from the facility record', async () => {
+          mocks.query.mockResolvedValue([{ keyid: 1, country_code: 'GH', requirePatientContactNumber: 1, billingsettings: '{"hasNightAdjustment":false}' }]);
+          await expect(new ApplicationSettings().getRegistrationContactRequirement(42)).resolves.toBe(true);
      });
      it('preserves the persisted layout when legacy general settings are saved', async () => {
           const t = tenant({ keyid: 1, workspaceLayout: 'claude' });

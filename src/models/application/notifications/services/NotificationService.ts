@@ -48,9 +48,11 @@ export class NotificationService {
 
           const template = settings?.default_template_id
                ? await this.templatesRepo.findById(settings.default_template_id)
-               : await this.templatesRepo.findActiveForEvent(event.id as number);
+               : await this.templatesRepo.findActiveForEvent(event.id as number, 'email');
           if (!template) throw new Error('No active template found for event');
-          if (!template.is_active || template.event_id !== event.id) throw new Error('Invalid configured template for event');
+          if (!template.is_active || template.event_id !== event.id || (template.channel || 'email') !== 'email') {
+               throw new Error('Invalid configured email template for event');
+          }
 
           const recipientRules = await this.recipientsRepo.findByEventId(event.id as number);
           const recipients = recipientRules.length > 0

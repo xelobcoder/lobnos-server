@@ -33,6 +33,7 @@ async function ensureCoreTables(tenantId: number) {
           await connection.schema.createTable('notification_templates', (table) => {
                table.increments('id').primary();
                table.integer('event_id').unsigned().notNullable();
+               table.string('channel', 20).notNullable().defaultTo('email');
                table.string('template_name', 255).notNullable();
                table.string('subject', 500).notNullable();
                table.text('html_body', 'longtext').nullable();
@@ -73,6 +74,7 @@ async function ensureCoreTables(tenantId: number) {
                table.boolean('whatsapp_enabled').notNullable().defaultTo(false);
                table.boolean('in_app_enabled').notNullable().defaultTo(true);
                table.integer('default_template_id').unsigned().nullable();
+               table.integer('default_sms_template_id').unsigned().nullable();
                table.timestamps(true, true);
                table.unique(['event_id']);
                table.foreign('event_id').references('id').inTable('notification_events').onDelete('CASCADE');
@@ -98,12 +100,29 @@ async function ensureCoreTables(tenantId: number) {
                table.increments('id').primary();
                table.integer('template_id').unsigned().notNullable();
                table.integer('version').notNullable();
+               table.string('channel', 20).notNullable().defaultTo('email');
                table.string('subject', 500).notNullable();
                table.text('html_body', 'longtext').nullable();
                table.text('plain_body', 'longtext').nullable();
                table.integer('changed_by').unsigned().nullable();
                table.timestamp('created_at').defaultTo(connection.fn.now());
                table.foreign('template_id').references('id').inTable('notification_templates').onDelete('CASCADE');
+          });
+     }
+
+     if (!(await connection.schema.hasColumn('notification_templates', 'channel'))) {
+          await connection.schema.alterTable('notification_templates', (table) => {
+               table.string('channel', 20).notNullable().defaultTo('email');
+          });
+     }
+     if (!(await connection.schema.hasColumn('notification_template_versions', 'channel'))) {
+          await connection.schema.alterTable('notification_template_versions', (table) => {
+               table.string('channel', 20).notNullable().defaultTo('email');
+          });
+     }
+     if (!(await connection.schema.hasColumn('notification_event_settings', 'default_sms_template_id'))) {
+          await connection.schema.alterTable('notification_event_settings', (table) => {
+               table.integer('default_sms_template_id').unsigned().nullable();
           });
      }
 
@@ -130,18 +149,61 @@ async function seedEvents(tenantId: number) {
 async function seedDefaultEventSettings(tenantId: number) {
      const connection = await KnexConnection(tenantId);
      const events = await connection('notification_events').select('id', 'event_code');
+     const appointmentSmsBodies: Record<string, string> = {
+          APPOINTMENT_CREATED: 'Hi {{patient_name}}, your appointment is booked for {{appointment_date}} at {{appointment_time}}. Reply to {{branch_phone}} for help.',
+          APPOINTMENT_CONFIRMED: 'Hi {{patient_name}}, your appointment is confirmed for {{appointment_date}} at {{appointment_time}}. Reply to {{branch_phone}} for help.',
+          APPOINTMENT_RESCHEDULED: 'Hi {{patient_name}}, your appointment is now {{appointment_date}} at {{appointment_time}}. Reply to {{branch_phone}} for help.',
+          APPOINTMENT_CANCELLED: 'Hi {{patient_name}}, your appointment for {{appointment_date}} has been cancelled. Reply to {{branch_phone}} for help.',
+          APPOINTMENT_REMINDER: 'Reminder: {{patient_name}}, your appointment is {{appointment_date}} at {{appointment_time}}. Reply to {{branch_phone}} for help.',
+          APPOINTMENT_MISSED: 'Hi {{patient_name}}, we missed you at your appointment. Contact {{branch_phone}} to reschedule.',
+     };
 
      for (const event of events) {
           const defaultTemplate = await connection('notification_templates')
                .select('id')
                .where({
                     event_id: event.id,
+                    channel: 'email',
                     is_system: true,
                     is_default: true,
                })
                .first();
 
           const defaultTemplateId = defaultTemplate ? Number(defaultTemplate.id) : null;
+          let defaultSmsTemplateId: number | null = null;
+          const defaultSmsBody = appointmentSmsBodies[event.event_code];
+          if (defaultSmsBody) {
+               let smsTemplate = await connection('notification_templates')
+                    .where({ event_id: event.id, channel: 'sms', is_system: true, is_default: true })
+                    .first();
+               if (!smsTemplate) {
+                    const inserted = await connection('notification_templates').insert({
+                         event_id: event.id,
+                         channel: 'sms',
+                         template_name: `${event.event_code.replace(/_/g, ' ')} SMS Default`,
+                         subject: '',
+                         html_body: null,
+                         plain_body: defaultSmsBody,
+                         is_system: true,
+                         is_default: true,
+                         is_active: true,
+                         created_by: null,
+                         updated_by: null,
+                    });
+                    const id = Number(Array.isArray(inserted) ? inserted[0] : inserted);
+                    await connection('notification_template_versions').insert({
+                         template_id: id,
+                         version: 1,
+                         channel: 'sms',
+                         subject: '',
+                         html_body: null,
+                         plain_body: defaultSmsBody,
+                         changed_by: null,
+                    });
+                    smsTemplate = { id };
+               }
+               defaultSmsTemplateId = Number(smsTemplate.id);
+          }
 
           const exists = await connection('notification_event_settings')
                .where({ event_id: event.id })
@@ -155,13 +217,40 @@ async function seedDefaultEventSettings(tenantId: number) {
                     whatsapp_enabled: false,
                     in_app_enabled: true,
                     default_template_id: defaultTemplateId,
+                    default_sms_template_id: defaultSmsTemplateId,
                });
                continue;
           }
 
+          const configuredEmailTemplate = exists.default_template_id
+               ? await connection('notification_templates')
+                    .select('id')
+                    .where({
+                         id: exists.default_template_id,
+                         event_id: event.id,
+                         channel: 'email',
+                         is_active: true,
+                    })
+                    .first()
+               : null;
+          const configuredSmsTemplate = exists.default_sms_template_id
+               ? await connection('notification_templates')
+                    .select('id')
+                    .where({
+                         id: exists.default_sms_template_id,
+                         event_id: event.id,
+                         channel: 'sms',
+                         is_active: true,
+                    })
+                    .first()
+               : null;
+
           const updates: Record<string, any> = {};
-          if (!exists.default_template_id && defaultTemplateId) {
+          if (!configuredEmailTemplate && defaultTemplateId) {
                updates.default_template_id = defaultTemplateId;
+          }
+          if (!configuredSmsTemplate && defaultSmsTemplateId) {
+               updates.default_sms_template_id = defaultSmsTemplateId;
           }
           if (Object.keys(updates).length > 0) {
                updates.updated_at = connection.fn.now();

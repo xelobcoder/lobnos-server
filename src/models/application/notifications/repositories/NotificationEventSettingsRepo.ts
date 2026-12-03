@@ -29,6 +29,7 @@ export class NotificationEventSettingsRepo {
                whatsapp_enabled: data.whatsapp_enabled ?? false,
                in_app_enabled: data.in_app_enabled ?? true,
                default_template_id: data.default_template_id ?? null,
+               default_sms_template_id: data.default_sms_template_id ?? null,
           }).onConflict('event_id').merge({ ...data, updated_at: connection.fn.now() });
      }
 }
