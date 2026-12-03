@@ -9,8 +9,10 @@ import { SmsCampaignService, smsFailure } from '../SmsCampaignService';
 import { normalizeSmsPhone, smsMessageMetrics } from '../SmsMessageMetrics';
 import { isSmsActive } from '../SmsActivation';
 import { PrimesmsEventsRepository } from './PrimesmsEventsRepository';
+import ResultSettings from '../../appsettings/result-settings/resultSettings';
+import { hasManagerApprovalPolicy, requiresManagerApproval } from '../../../operations/ManagerApprovalPolicy';
 
-type ResultState = 'ready' | 'entry_pending' | 'approval_pending' | 'revalidation_required' | 'critical_hold';
+type ResultState = 'ready' | 'entry_pending' | 'approval_pending' | 'revalidation_required' | 'critical_hold' | 'manager_approval_pending';
 type TestRow = { id: number; billingid: number; testid: number; resultEntryEnd: Date | string | null };
 type ApprovalRow = { ascensionid: number; isapproved: number; requires_revalidation: number; approval_revision: number };
 type ReadyTest = {
@@ -53,6 +55,11 @@ export class ResultReadySmsService {
           let criticalQuery = db('lab_critical_events').whereIn('ascensionid', ids).whereNull('resolved_at');
           if (locking) criticalQuery = criticalQuery.forUpdate();
           const critical = await criticalQuery.select('ascensionid', 'resolved_at', 'policy_snapshot');
+          const resultSettings = await ResultSettings.getResultEntrySettings(this.tenantId);
+          const managerEvents = hasManagerApprovalPolicy(resultSettings)
+               ? await db('lab_result_manager_approval_events').whereIn('ascensionid', ids).select('ascensionid', 'revision')
+               : [];
+          const managerEventsByRevision = new Set(managerEvents.map((row: any) => `${Number(row.ascensionid)}:${Number(row.revision)}`));
           const tests: ReadyTest[] = orders.map(order => {
                const approval = approvals.find(row => Number(row.ascensionid) === Number(order.id));
                const panel = panels.find(row => Number(row.id) === Number(order.testid));
@@ -60,6 +67,10 @@ export class ResultReadySmsService {
                if (!order.resultEntryEnd) { status = 'entry_pending'; reason = 'Report entry is not complete'; }
                else if (Number(approval?.requires_revalidation) === 1) { status = 'revalidation_required'; reason = 'Changed report requires revalidation'; }
                else if (Number(approval?.isapproved) !== 1) { status = 'approval_pending'; reason = 'Final approval is pending'; }
+               else if (requiresManagerApproval(resultSettings, order.testid) &&
+                    !managerEventsByRevision.has(`${Number(order.id)}:${Number(approval?.approval_revision || 0)}`)) {
+                    status = 'manager_approval_pending'; reason = 'Manager approval is required before results can be issued';
+               }
                else if (critical.some(event => Number(event.ascensionid) === Number(order.id) && criticalHoldApplies(event, 'release'))) {
                     status = 'critical_hold'; reason = 'Complete the required critical-result release actions';
                }

@@ -9,6 +9,7 @@ export interface ResultEntrySettings {
      staffQualifiedToValidationResult: number[];
      requireDifferentValidatorFromResultAuthor: boolean;
      requireManagerApprovalBeforeRelease: boolean;
+     managerApprovalRequiredTestIds?: number[];
      resultReleasePolicy?: 'selected_staff' | 'managers_only';
      staffQualifiedToReleaseResult: number[];
      allowResultAuthorToRelease: boolean;

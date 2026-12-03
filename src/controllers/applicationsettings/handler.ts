@@ -236,6 +236,50 @@ export const resultEntrySettingsUpdateHandler = async (request: Request, respons
 	}
 };
 
+export const managerApprovalTestIdsHandler = async (request: Request, response: Response) => {
+	try {
+		const actor = getAuthUser(request);
+		const tenantId = Number(request.query.tenantId);
+		if (!actor) return customError("Authentication required", 401, response);
+		if (!Number.isSafeInteger(tenantId) || tenantId <= 0 || actor.tenantId !== tenantId)
+			return customError("Organization scope does not match the session", 403, response);
+		if (!roleAllowed(actor.role, ["manager", "admin"]))
+			return customError(OperationsFailures.dontHavePermission, 403, response);
+		const testIds = await ResultSettings.getManagerApprovalTestIds(tenantId);
+		return response.send({ testIds });
+	} catch (err) {
+		if ((err as any)?.code === 'INVALID_MANAGER_APPROVAL_POLICY')
+			return response.status(503).send({ status: 'error', code: 'INVALID_MANAGER_APPROVAL_POLICY', message: 'Manager approval settings are invalid. Contact your administrator.' });
+		return responseError(response, err);
+	}
+};
+
+export const updateManagerApprovalTestIdsHandler = async (request: Request, response: Response) => {
+	try {
+		const actor = getAuthUser(request);
+		const tenantId = Number(request.query.tenantId);
+		if (!actor) return customError("Authentication required", 401, response);
+		if (!Number.isSafeInteger(tenantId) || tenantId <= 0 || actor.tenantId !== tenantId)
+			return customError("Organization scope does not match the session", 403, response);
+		if (!roleAllowed(actor.role, ["manager", "admin"]))
+			return customError(OperationsFailures.dontHavePermission, 403, response);
+		const body = request.body;
+		if (!body || typeof body !== "object" || Array.isArray(body) ||
+			Object.keys(body).length !== 2 ||
+			![body.testIds, body.expectedTestIds].every(ids => Array.isArray(ids) &&
+				ids.every((id: unknown) => Number.isSafeInteger(id) && Number(id) > 0) && new Set(ids).size === ids.length))
+			return customError("Provide testIds and expectedTestIds as arrays of unique positive integer test IDs", 400, response);
+		const testIds = await ResultSettings.updateManagerApprovalTestIds(tenantId, body.testIds, body.expectedTestIds);
+		if (testIds === null) return customError("One or more test IDs do not exist in this facility", 400, response);
+		return response.send({ testIds });
+	} catch (err: any) {
+		if (err?.statusCode === 409) return response.status(409).send({ status: 'error', code: err.code, message: err.message });
+		if (err?.code === 'INVALID_MANAGER_APPROVAL_POLICY')
+			return response.status(503).send({ status: 'error', code: 'INVALID_MANAGER_APPROVAL_POLICY', message: 'Manager approval settings are invalid. Contact your administrator.' });
+		return responseError(response, err);
+	}
+};
+
 
 
 export const TableFiltering = async (request: Request<{ tablename: string }, {}, {}, TableFilteringType>, response: Response) => {
@@ -510,6 +554,7 @@ export const submitBillingHandler = async (req: Request, res: Response) => {
 			entitytype,
 			entityId,
 			additionalinformation,
+			referringHistory,
 			isAdjustment,
 			writeOffOutstanding,
 			adjustmentType,
@@ -532,6 +577,7 @@ export const submitBillingHandler = async (req: Request, res: Response) => {
 			paid,
 			status,
 			additionalinformation,
+			referringHistory,
 			isAdjustment,
 			adjustmentType,
 			adjustmentReason,

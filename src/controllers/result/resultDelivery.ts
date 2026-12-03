@@ -1,5 +1,6 @@
 import { assertCriticalRelease } from '../../models/operations/CriticalActionService';
 import { assertReportAmendmentSigned } from '../../models/result/LaboratoryReportVersions';
+import { assertResultManagerApproval } from '../../models/operations/ResultReleaseGuard';
 import KnexConnection from "../../database/KnexConnections";
 
 export default class ResultDeliveryClass {
@@ -130,6 +131,12 @@ export default class ResultDeliveryClass {
                          throw Object.assign(new Error('Only finalized results can be marked delivered'), { statusCode: 409 });
                     }
                     if (entry.delivered_mode && !entry.failurenotes) {
+                         try {
+                              await assertResultManagerApproval(trx, Number(test.id), Number(approval.approval_revision || 0), 'MANAGER_APPROVAL_REQUIRED');
+                         } catch (error: any) {
+                              if (entry.ascensionid == null && error?.code === 'MANAGER_APPROVAL_REQUIRED') continue;
+                              throw error;
+                         }
                          await assertCriticalRelease(trx, test.id, 'release');
                          await assertReportAmendmentSigned(trx, test.id, Number(approval.approval_revision || 0));
                     }

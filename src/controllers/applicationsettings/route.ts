@@ -18,6 +18,8 @@ import {
   updateGeneralEmailSettings,
   updateEmailPreference,
   resultEntrySettingsUpdateHandler,
+  managerApprovalTestIdsHandler,
+  updateManagerApprovalTestIdsHandler,
   addTax,
   getTax,
   resultEntrySettingsHandler,
@@ -65,6 +67,8 @@ router.get("/api/v1/applicationsetting/resultsettings", getResultSettings);
 router.put("/api/v1/applicationsetting/resultsettings", updateResultSettings);
 router.get("/api/v1/applicationsetting/resultsettings/resultentrysettings", checkTokenExists, resultEntrySettingsHandler);
 router.put("/api/v1/applicationsetting/resultsettings/resultentrysettings", checkTokenExists, resultEntrySettingsUpdateHandler)
+router.get("/api/v1/applicationsetting/resultsettings/resultentrysettings/manager-approval-tests", checkTokenExists, managerApprovalTestIdsHandler);
+router.put("/api/v1/applicationsetting/resultsettings/resultentrysettings/manager-approval-tests", checkTokenExists, updateManagerApprovalTestIdsHandler);
 
 router.get('/api/v1/application/filtering/table/:tablename', TableFiltering)
 router.get('/api/v1/application/get-column/:column', columnFiltering)

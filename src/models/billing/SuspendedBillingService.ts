@@ -1,6 +1,8 @@
 import KnexConnection from '../../database/KnexConnections';
 import { AuthUser } from '../../middleware/authority';
 import { nhisIdentifiers } from './NhisIdentifiers';
+import { normalizeReferringHistory } from './ReferringHistory';
+import { decrypt_value, encrypt_value } from '../../utils/encryptionModels';
 
 export interface SuspendedBillingDraftInput {
      patientid?: number | null;
@@ -27,6 +29,7 @@ export interface SuspendedBillingDraftInput {
      promoAmount?: number | null;
      notes?: string | null;
      additionalInfo?: string;
+     referringHistory?: string;
      status?: string;
      isAdjustment?: boolean | number;
 }
@@ -38,7 +41,8 @@ export class SuspendedBillingService {
           if (Number(input.billingSource) === 4) input = { ...input, ...nhisIdentifiers.parse(input) };
           this.validate(actor, input);
           const connection = await KnexConnection(this.tenantId);
-          const payload = JSON.stringify(input);
+          const history = normalizeReferringHistory(input.referringHistory);
+          const payload = JSON.stringify({ ...input, referringHistory: history ? encrypt_value(history) : undefined });
           if (draftId) {
                const updated = await connection('suspended_billing_transactions')
                     .where({ id: draftId, branchid: actor.branch, status: 'suspended' })
@@ -108,6 +112,7 @@ export class SuspendedBillingService {
           if (!draft) throw new Error('Suspended transaction was not found');
           let draftData = draft.draft_data;
           if (typeof draftData === 'string') draftData = JSON.parse(draftData);
+          if (draftData?.referringHistory) draftData.referringHistory = decrypt_value(draftData.referringHistory);
           return { ...draft, draft_data: draftData };
      }
 
@@ -151,6 +156,7 @@ export class SuspendedBillingService {
      }
 
      private validate(actor: AuthUser, input: SuspendedBillingDraftInput): void {
+          normalizeReferringHistory(input.referringHistory);
           if (actor.branch === null) throw new Error('An assigned branch is required to suspend a transaction');
           if (!input.isPricingQuote && (!Number.isSafeInteger(Number(input.patientid)) || Number(input.patientid) <= 0)) throw new Error('Select a patient before suspending this transaction');
           if (![1, 2, 3, 4, 6].includes(Number(input.billingSource))) throw new Error('A valid billing source is required');

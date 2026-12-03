@@ -140,7 +140,7 @@ export class PatientBillingRequestService {
           // Ignore supplied patient, staff, tenant, source, prices and item discounts.
           // Existing checkout fetches live test prices and applies configured tax/night rules.
           const payload = {
-               amountPayable: body.amountPayable, status: 'normal', result_delivery: body.result_delivery,
+               amountPayable: body.amountPayable, status: 'normal', result_delivery: body.result_delivery, referringHistory: body.referringHistory,
                tenantId: this.tenantId, patientId: request.patientid, patientid: request.patientid,
                employeeid: actorId, branchid, billingSource: 1, entitytype: 'general', entityId: undefined, entityid: undefined,
                referalCode: undefined, promoCode: undefined, isPromo: false, isPackageUsed: false, isConditionsUnderstood: false,

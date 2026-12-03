@@ -5,7 +5,7 @@ vi.mock('../application/appsettings/result-settings/resultSettings', () => ({ de
 import KnexConnection from '../../database/KnexConnections';
 import ResultSettings from '../application/appsettings/result-settings/resultSettings';
 import { getResultReleaseWorkflow, ResultReleaseService } from './ResultReleaseService';
-import { captureReportRevision, assertResultFormallyReleased } from './ResultReleaseGuard';
+import { captureReportRevision, assertResultFormallyReleased, assertManagerApprovalForBillingTest, assertResultManagerApproval } from './ResultReleaseGuard';
 import { clinicalReportHash, readReportSnapshot } from '../result/LaboratoryReportVersions';
 
 let fixture: ReturnType<typeof accountingSqlDatabase>;
@@ -15,7 +15,7 @@ const report = { records: [{ fieldid: 1, field: 'Hemoglobin', value: '145', unit
 beforeEach(() => {
     fixture = accountingSqlDatabase();
     fixture.native.exec(`
-        CREATE TABLE test_ascension(id INTEGER PRIMARY KEY, resultEntryEnd TEXT, testid INTEGER DEFAULT 3);
+        CREATE TABLE test_ascension(id INTEGER PRIMARY KEY, billingid INTEGER DEFAULT 11, resultEntryEnd TEXT, testid INTEGER DEFAULT 3);
         CREATE TABLE testcreationrules(id INTEGER PRIMARY KEY,testid INTEGER,linearity_enabled BOOLEAN,linearity_lower REAL,linearity_upper REAL,name TEXT,units TEXT);
         CREATE TABLE dbotestresultapproval(ascensionid INTEGER PRIMARY KEY, approval_revision INTEGER, approvedBy TEXT, minvalidation INTEGER, maxvalidation INTEGER, isapproved INTEGER, requires_revalidation INTEGER);
         CREATE TABLE test_results(ascensionid INTEGER, employeeid INTEGER);
@@ -42,6 +42,30 @@ const release = (user = actor, revision = 0, contents = report, hash = clinicalR
     new ResultReleaseService(actor.tenantId).signAndRelease(1, user, revision, contents, hash, 'QA signer', 'Reviewed synthetic report');
 
 describe('result release authorization', () => {
+    it.each([null, '3', [3, '4'], [3, 0], {}, [3, 1.5], [3, 3]])('fails closed on malformed stored selected-test policy %j', async invalid => {
+        await fixture.db('resultsettings').where({ id: 1 }).update({
+            resultsEntrySettings: JSON.stringify({ managerApprovalRequiredTestIds: invalid, requireExplicitResultRelease: false }),
+        });
+        settings.managerApprovalRequiredTestIds = invalid;
+        await expect(assertResultManagerApproval(fixture.db, 1, 0)).rejects.toMatchObject({ statusCode: 503, code: 'INVALID_MANAGER_APPROVAL_POLICY' });
+        await expect(workflow()).rejects.toMatchObject({ statusCode: 503, code: 'INVALID_MANAGER_APPROVAL_POLICY' });
+        await expect(captureReportRevision(fixture.db, 1, 'print')).rejects.toMatchObject({ statusCode: 503 });
+    });
+    it('does not hide malformed selected-test policy when global approval is enabled', async () => {
+        settings.managerApprovalRequiredTestIds = null;
+        settings.requireManagerApprovalBeforeRelease = true;
+        await fixture.db('resultsettings').where({ id: 1 }).update({
+            resultsEntrySettings: JSON.stringify({ managerApprovalRequiredTestIds: null, requireManagerApprovalBeforeRelease: true }),
+        });
+        await expect(workflow()).rejects.toMatchObject({ code: 'INVALID_MANAGER_APPROVAL_POLICY' });
+        await expect(assertResultManagerApproval(fixture.db, 1, 0)).rejects.toMatchObject({ code: 'INVALID_MANAGER_APPROVAL_POLICY' });
+    });
+    it('fails closed when the ordered test or test ID is missing, even if manager approval is disabled', async () => {
+        await expect(assertResultManagerApproval(fixture.db, 999, 0)).rejects.toMatchObject({ code: 'INVALID_ORDERED_TEST' });
+        await fixture.db('test_ascension').where({ id: 1 }).update({ testid: null });
+        await expect(assertResultManagerApproval(fixture.db, 1, 0)).rejects.toMatchObject({ code: 'INVALID_ORDERED_TEST' });
+        await expect(workflow()).rejects.toMatchObject({ code: 'INVALID_ORDERED_TEST' });
+    });
     it('lets a selected scientist sign after a different manager approves', async () => {
         settings.resultReleasePolicy = 'selected_staff';
         settings.requireManagerApprovalBeforeRelease = true;
@@ -141,6 +165,47 @@ describe('result release authorization', () => {
         await expect(new ResultReleaseService(actor.tenantId).approveByManager(1, actor, 0, 'reviewed')).rejects.toMatchObject({statusCode:403});
         await new ResultReleaseService(actor.tenantId).approveByManager(1, { ...actor, role: 'manager' }, 0, 'reviewed');
         await expect(release()).resolves.toMatchObject({ released:true });
+    });
+    it('requires selected-test manager approval before releasing or printing even a previously signed revision', async () => {
+        settings.managerApprovalRequiredTestIds = [3];
+        await fixture.db('resultsettings').where({ id: 1 }).update({
+            resultsEntrySettings: JSON.stringify({ managerApprovalRequiredTestIds: [3] }),
+        });
+        await fixture.db('lab_result_release_events').insert({
+            ascensionid: 1, revision: 0, report_version_id: 1, employeeid: 9, signer_name: 'Old signer',
+            signature_hash: clinicalReportHash(report), reason: 'Previously released', created_at: new Date(),
+        });
+        const status = await workflow();
+        expect(status).toMatchObject({
+            managerApprovalRequired: true, managerApproved: false, released: false,
+            releaseStatus: 'awaiting_manager_approval', availableForPrinting: false, canRelease: false,
+        });
+        await expect(assertResultFormallyReleased(fixture.db, 1, 0)).rejects.toMatchObject({ code: 'RESULT_NOT_RELEASED' });
+        await expect(captureReportRevision(fixture.db, 1, 'print')).rejects.toMatchObject({ code: 'RESULT_NOT_RELEASED' });
+        await new ResultReleaseService(actor.tenantId).approveByManager(
+            1, { ...actor, employeeid: 12, role: 'manager' }, 0, 'Selected-test approval',
+        );
+        expect(await workflow()).toMatchObject({ managerApproved: true, released: true, availableForPrinting: true });
+    });
+    it('does not impose per-test approval on unselected tests when global approval is disabled', async () => {
+        settings.managerApprovalRequiredTestIds = [3];
+        await fixture.db('test_ascension').where({ id: 1 }).update({ testid: 8 });
+        expect(await workflow()).toMatchObject({
+            managerApprovalRequired: false, managerApproved: false, canRelease: true, availableForPrinting: false,
+        });
+        await expect(release()).resolves.toMatchObject({ released: true });
+        expect(await workflow()).toMatchObject({ released: true, availableForPrinting: true });
+    });
+    it('applies the same manager gate to the legacy report-preview path by billing and test', async () => {
+        await fixture.db('resultsettings').where({ id: 1 }).update({
+            resultsEntrySettings: JSON.stringify({ managerApprovalRequiredTestIds: [3] }),
+        });
+        await expect(assertManagerApprovalForBillingTest(fixture.db, 11, 3))
+            .rejects.toMatchObject({ code: 'RESULT_NOT_RELEASED' });
+        await fixture.db('lab_result_manager_approval_events').insert({
+            ascensionid: 1, revision: 0, employeeid: 12, reason: 'Reviewed', created_at: new Date(),
+        });
+        await expect(assertManagerApprovalForBillingTest(fixture.db, 11, 3)).resolves.toBeUndefined();
     });
     it('rejects self-validation when another validator is required', async () => {
         settings.requireDifferentValidatorFromResultAuthor = true;

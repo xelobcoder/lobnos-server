@@ -125,6 +125,14 @@ describe('SuspendedBillingService persistence and finalization', () => {
           expect(where).toHaveBeenCalledWith({ id: 7, branchid: 4, status: 'suspended' });
           expect(loaded.draft_data).toEqual(baseDraft);
      });
+     it('encrypts referral history in the draft and restores it only when the draft is loaded', async () => {
+          await new SuspendedBillingService(3).suspend(actor, { ...baseDraft, referringHistory: 'Referral history' });
+          const stored = insert.mock.calls[0][0].draft_data;
+          expect(stored).not.toContain('Referral history');
+          first.mockResolvedValue({ id: 7, draft_data: stored });
+          const loaded = await new SuspendedBillingService(3).get(actor, 7);
+          expect(loaded.draft_data.referringHistory).toBe('Referral history');
+     });
      it('finalizes a patientless quote only after a matching branch sale exists', async () => {
           first.mockResolvedValue({ id: 7, branchid: 4, status: 'suspended', patientid: null, draft_data: JSON.stringify({ ...baseDraft, patientid: null, isPricingQuote: true }) });
           billFirst.mockResolvedValue({ billingid: 555, patientid: 101, branchid: 4 });

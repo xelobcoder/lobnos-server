@@ -4,9 +4,10 @@ import { promisifyQuery, rowAffected, customError, responseError } from "../../.
 import { TestApprovalClass } from "../../../operations/testApprovalClass";
 import { OperationsFailures } from "../../../operations/types";
 import ApplicationSettings from "../appset";
-import { q_update_result_entry_settings, q_get_result_entry_settings, GET_RESULT_SETTINGS, INSERT_RESULT_SETTINGS, UPDATE_RESULT_SETTINGS } from "../queries";
+import { q_get_result_entry_settings, GET_RESULT_SETTINGS, INSERT_RESULT_SETTINGS, UPDATE_RESULT_SETTINGS } from "../queries";
 import { ResultEntrySettings, ApplicationResultSettings } from "../interfaces/results-settings.interface";
 import { DEFAULT_RESULT_ENTRY_SETTINGS } from "./ResultSettingsBootstrapper";
+import { managerApprovalTestIds } from "../../../operations/ManagerApprovalPolicy";
 
 
 
@@ -19,11 +20,20 @@ class ResultSettings extends ApplicationSettings {
 
 	public static async updateResultEntrySettings(tenantId: number, resultEntrySettings: ResultEntrySettings): Promise<boolean> {
 		if (!resultEntrySettings || typeof resultEntrySettings !== 'object' || Array.isArray(resultEntrySettings)) return false;
-		const existing = await this.getResultEntrySettings(tenantId);
+		const db = await KnexConnection(tenantId);
+		return db.transaction(async (trx: any) => {
+		const row = await trx('resultsettings').where({ id: 1 }).forUpdate().first('resultsEntrySettings');
+		if (!row) return false;
+		let existing: any;
+		try { existing = row.resultsEntrySettings ? JSON.parse(row.resultsEntrySettings) : {}; }
+		catch { return false; }
+		if (!existing || typeof existing !== 'object' || Array.isArray(existing)) return false;
+		const selectedTestIds = managerApprovalTestIds(existing);
 		const merged = {
 			...DEFAULT_RESULT_ENTRY_SETTINGS,
-			...(existing && typeof existing === 'object' ? existing : {}),
+			...existing,
 			...resultEntrySettings,
+			managerApprovalRequiredTestIds: selectedTestIds,
 		};
 		if (!Array.isArray(merged.staffQualifiedToValidationResult) || !Array.isArray(merged.staffQualifiedToReleaseResult)) return false;
         if (!['selected_staff', 'managers_only'].includes(merged.resultReleasePolicy || 'selected_staff')) return false;
@@ -46,9 +56,42 @@ class ResultSettings extends ApplicationSettings {
         merged.electronicConsentMode=merged.electronicConsentMode||'off';
         if(![true,false,0,1].includes(merged.requireExplicitResultRelease as any))return false;
         merged.requireExplicitResultRelease=merged.requireExplicitResultRelease!==false&&Number(merged.requireExplicitResultRelease)!==0;
-		const parsedJson = JSON.stringify(merged);
-		const result = await promisifyQuery(tenantId, q_update_result_entry_settings, [parsedJson]);
-		return rowAffected(result);
+		await trx('resultsettings').where({ id: 1 }).update({ resultsEntrySettings: JSON.stringify(merged) });
+		return true;
+		});
+	}
+
+	public static async updateManagerApprovalTestIds(tenantId: number, testIds: number[], expectedTestIds: number[]): Promise<number[] | null> {
+		const validIds = (ids: number[]) => Array.isArray(ids) && ids.every(id => Number.isSafeInteger(id) && id > 0) && new Set(ids).size === ids.length;
+		if (!validIds(testIds) || !validIds(expectedTestIds)) return null;
+		const normalized = [...new Set(testIds)];
+		const db = await KnexConnection(tenantId);
+		return db.transaction(async (trx: any) => {
+			const row = await trx('resultsettings').where({ id: 1 }).forUpdate().first('resultsEntrySettings');
+			if (!row) return null;
+			let current: any = {};
+			try {
+				current = row.resultsEntrySettings ? JSON.parse(row.resultsEntrySettings) : {};
+			} catch {
+				return null;
+			}
+			if (!current || typeof current !== 'object' || Array.isArray(current)) return null;
+			const selected = managerApprovalTestIds(current).sort((a, b) => a - b);
+			const expected = [...expectedTestIds].sort((a, b) => a - b);
+			if (selected.length !== expected.length || selected.some((id, index) => id !== expected[index]))
+				throw Object.assign(new Error('Selected tests changed. Reload before saving.'), { statusCode: 409, code: 'MANAGER_APPROVAL_SETTINGS_CONFLICT' });
+			if (normalized.length) {
+				const validTests = await trx('test_panels').whereIn('id', normalized).select('id');
+				if (validTests.length !== normalized.length) return null;
+			}
+			const merged = { ...DEFAULT_RESULT_ENTRY_SETTINGS, ...current, managerApprovalRequiredTestIds: normalized };
+			await trx('resultsettings').where({ id: 1 }).update({ resultsEntrySettings: JSON.stringify(merged) });
+			return normalized;
+		});
+	}
+
+	public static async getManagerApprovalTestIds(tenantId: number): Promise<number[]> {
+		return managerApprovalTestIds(await this.getResultEntrySettings(tenantId));
 	}
 
 	public static async getResultEntrySettings(tenantId: number): Promise<null | ResultEntrySettings> {
@@ -57,7 +100,11 @@ class ResultSettings extends ApplicationSettings {
 		const data = result[0]['resultsEntrySettings'];
 		if (!data) return { ...DEFAULT_RESULT_ENTRY_SETTINGS };
 		const parsed = JSON.parse(data);
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...DEFAULT_RESULT_ENTRY_SETTINGS };
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			throw Object.assign(new Error('Result authorization settings are invalid. Contact your administrator.'), {
+				statusCode: 503, code: 'INVALID_MANAGER_APPROVAL_POLICY',
+			});
+		}
 		return { ...DEFAULT_RESULT_ENTRY_SETTINGS, ...parsed };
 	}
 

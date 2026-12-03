@@ -25,6 +25,7 @@ import { lockMutableBill, assertBillingDateOpen } from './BillingFinancialGuard'
 import { minorUnits } from '../../accountingModule/utils/money';
 import { nhisIdentifiers, prepareNhisIdentifierStorage } from './NhisIdentifiers';
 import { joinReferralClinicianOrganization, REFERRAL_CLINICIAN_ORGANIZATION_SQL } from "../referral/clinicianReferralOrganization";
+import { normalizeReferringHistory } from './ReferringHistory';
 
 
 
@@ -57,6 +58,12 @@ export class SubmitCustomerBilling {
     }
 
     async submit(): Promise<{ status: boolean; message: string; billingid?: number; cashierCode?: string }> {
+        let referringHistory: string | null;
+        try {
+            referringHistory = normalizeReferringHistory(this.payload.referringHistory);
+        } catch (error) {
+            return { status: false, message: error instanceof Error ? error.message : 'Invalid referring doctor history' };
+        }
         try {
             const requestKey = this.writeHooks ? null : billingRequestKey(this.payload.request_key);
             const fingerprint = billingFingerprint(this.payload);
@@ -344,7 +351,7 @@ export class SubmitCustomerBilling {
                 }
 
                 const Multi = new BillingSharedRepo();
-                const loadAllServices = await Multi.mapAndInsertServices(this.tenantId, allEntries, billingID, patientId, result_delivery, billeddate ? billeddate : new Date(), trx);
+                const loadAllServices = await Multi.mapAndInsertServices(this.tenantId, allEntries, billingID, patientId, result_delivery, billeddate ? billeddate : new Date(), trx, referringHistory);
                 if (loadAllServices.length > 0) {
                     const firstErr = loadAllServices[0] as any;
                     const messageFromErr =
@@ -948,7 +955,7 @@ export class SubmitCustomerBilling {
                     const configurations = await trx('lab_outsource_providers').where({ testid: item.testid });
                     if (configurations.length) {
                          const today = new Date().toISOString().slice(0,10), day = (v: any) => v instanceof Date ? v.toISOString().slice(0,10) : String(v || '').slice(0,10);
-                         const eligible = configurations.find(p => Number(p.outsourceid) === Number(data.outsourceid) && Number(p.active) === 1 && day(p.effective_from) <= today && (!p.effective_to || day(p.effective_to) >= today));
+                         const eligible = configurations.find((p: any) => Number(p.outsourceid) === Number(data.outsourceid) && Number(p.active) === 1 && day(p.effective_from) <= today && (!p.effective_to || day(p.effective_to) >= today));
                          if (!eligible) throw new Error('This outsourcing provider is inactive or outside its agreed validity dates');
                          data['outsourceprice'] = eligible.cost;
                     } else data['outsourceprice'] = result.outsourcePrice;

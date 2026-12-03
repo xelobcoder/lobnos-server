@@ -211,6 +211,12 @@ describe('Patient billing request lifecycle through existing bill submission', (
           expect(mocks.checkout).not.toHaveBeenCalled();
      });
 
+     it('passes staff-entered referral history to the atomic order writer', async () => {
+          await service.create(101, body);
+          await service.convert(1, 12, 4, { ...conversion, referringHistory: 'Referral history' });
+          expect(mocks.services.mock.calls[0][7]).toBe('Referral history');
+     });
+
      it.each(['failBill', 'failAudit'] as const)('rolls back both bill and request when %s fails; retry is safe', async failure => {
           await service.create(101, body);
           fixture.controls[failure] = true;

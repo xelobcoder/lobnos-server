@@ -2,12 +2,15 @@ import { controlsFail } from "./LabAccessPolicy";
 import { assertCriticalRelease } from "./CriticalActionService";
 import { assertResultPaymentPolicy } from './ResultPaymentPolicy';
 import { InstrumentMaintenanceService } from '../QualityControl/InstrumentMaintenanceService';
+import { requiresManagerApproval } from './ManagerApprovalPolicy';
 
 async function resultEntryPolicy(db: any) {
      const row = await db('resultsettings').where({ id: 1 }).first('resultsEntrySettings');
      if (!row?.resultsEntrySettings) return {};
      try {
-          return JSON.parse(row.resultsEntrySettings);
+          const parsed = JSON.parse(row.resultsEntrySettings);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid settings');
+          return parsed;
      } catch {
           return controlsFail('Result authorization settings are invalid. Contact your administrator.', 503);
      }
@@ -53,15 +56,40 @@ export async function captureReportRevision(db: any, ascensionid: number, channe
      return Number(approval.approval_revision || 0);
 }
 export async function assertResultFormallyReleased(db: any, ascensionid: number, revision: number) {
+     await assertResultManagerApproval(db, ascensionid, revision);
      const policy = await resultEntryPolicy(db);
-     if (policy.requireManagerApprovalBeforeRelease === true || Number(policy.requireManagerApprovalBeforeRelease) === 1) {
-          const manager = await db('lab_result_manager_approval_events').where({ ascensionid, revision }).first('id');
-          if (!manager) return printReleaseFail('Manager approval is required before release.');
-     }
      if(!isExplicitResultReleaseRequired(policy.requireExplicitResultRelease))return;
      const event = await db('lab_result_release_events').where({ ascensionid, revision }).first('id');
      const signed = event ? null : await db('lab_report_versions').where({ ascensionid, revision }).whereNotNull('signed_by').first('id');
      if (!event && !signed) return printReleaseFail('This result has not been signed and released.');
+}
+
+export async function assertResultManagerApproval(
+     db: any,
+     ascensionid: number,
+     revision: number,
+     failureCode = 'RESULT_NOT_RELEASED',
+) {
+     const policy = await resultEntryPolicy(db);
+     const order = await db('test_ascension').where({ id: ascensionid }).first('testid');
+     if (requiresManagerApproval(policy, order?.testid)) {
+          const manager = await db('lab_result_manager_approval_events').where({ ascensionid, revision }).first('id');
+          if (!manager) throw Object.assign(new Error('Manager approval is required before release.'), {
+               statusCode: 409, code: failureCode,
+          });
+     }
+}
+
+export async function assertManagerApprovalForBillingTest(db: any, billingid: number, testid: number) {
+     const orders = await db('test_ascension').where({ billingid, testid }).select('id');
+     if (!orders.length) return controlsFail('Ordered test not found', 404);
+     const ids = orders.map((order: any) => Number(order.id));
+     const approvals = await db('dbotestresultapproval').whereIn('ascensionid', ids)
+          .select('ascensionid', 'approval_revision');
+     for (const order of orders) {
+          const approval = approvals.find((row: any) => Number(row.ascensionid) === Number(order.id));
+          await assertResultManagerApproval(db, Number(order.id), Number(approval?.approval_revision || 0));
+     }
 }
 
 export async function assertReportRevision(

@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import knex from 'knex';
 
 const mocks = vi.hoisted(() => ({
-     connection: vi.fn(), settings: vi.fn(), patient: vi.fn(), appSettings: vi.fn(), decrypt: vi.fn(),
+     connection: vi.fn(), settings: vi.fn(), patient: vi.fn(), appSettings: vi.fn(), decrypt: vi.fn(), resultSettings: vi.fn(),
 }));
 vi.mock('./PatientPortalBootstrapper', () => ({ bootstrapPatientPortal: mocks.connection }));
 vi.mock('./PatientPortalSettings', () => ({ PatientPortalSettingsService: class { get = mocks.settings; } }));
 vi.mock('../registration/registration', () => ({ default: class { getPatientBasicData = mocks.patient; } }));
 vi.mock('../application/appsettings/appset', () => ({ default: class { getAllAppSettings = mocks.appSettings; } }));
+vi.mock('../application/appsettings/result-settings/resultSettings', () => ({ default: { getResultEntrySettings: mocks.resultSettings } }));
 vi.mock('../../utils/encryptionModels', () => ({ decrypt_value: mocks.decrypt }));
 
 import { PatientPortalTrendService, trendNumber } from './PatientPortalTrendService';
@@ -35,13 +36,16 @@ beforeEach(() => {
      mocks.settings.mockResolvedValue({ portal_enabled: true, result_release_policy: 'manual', require_payment_for_results: true });
      mocks.patient.mockResolvedValue({ gender: 'female', age: 30, agetype: 'years' });
      mocks.appSettings.mockResolvedValue({});
+     mocks.resultSettings.mockResolvedValue({});
      mocks.decrypt.mockReturnValue('5.2');
      mocks.connection.mockImplementation(async () => (table: string) => {
           const builder: any = sql(table);
           builder.then = (resolve: any, reject: any) => {
                const query = builder.toSQL();
                queries.push({ table, sql: query.sql, bindings: query.bindings });
-               return Promise.resolve(table === 'test_ascension as ta' ? ascensions : records).then(resolve, reject);
+               const rows = table === 'test_ascension as ta' ? ascensions
+                    : table === 'lab_result_manager_approval_events' ? [] : records;
+               return Promise.resolve(rows).then(resolve, reject);
           };
           return builder;
      });
@@ -109,6 +113,15 @@ describe('patient released trend history', () => {
           ascensions = [released(), released({ ascensionid: 102 }), released({ ascensionid: 103, testid: 9, releaseStatus: 'withdrawn' })];
           expect(await new PatientPortalTrendService(4).listTests(21)).toEqual([{ testid: 8, testname: 'Example panel', resultCount: 2 }]);
           expect(mocks.decrypt).not.toHaveBeenCalled();
+     });
+
+     it('withholds trend values when a selected test lacks current-revision manager approval', async () => {
+          mocks.settings.mockResolvedValue({ portal_enabled: true, result_release_policy: 'approved', require_payment_for_results: false });
+          mocks.resultSettings.mockResolvedValue({ managerApprovalRequiredTestIds: [8] });
+          const result = await new PatientPortalTrendService(4).history(21, 8);
+          expect(result.rows).toEqual([]);
+          expect(mocks.decrypt).not.toHaveBeenCalled();
+          expect(queries.some(query => query.table === 'lab_result_manager_approval_events')).toBe(true);
      });
 
      it('preserves categorical, qualified and zero values without fabricating numeric data', async () => {

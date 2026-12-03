@@ -1,4 +1,5 @@
 import { getAuthUser } from '../../middleware/authority';
+import { getReferringHistory } from './ReferringHistoryHandler';
 import { requireTestPanelManagement } from '../../middleware/testPanelAuthority';
 import resultSafetyRouter from './ResultSafetyController';
 import labWorkbenchRoutes from './labWorkbenchRoutes';
@@ -99,6 +100,7 @@ router.get(`/api/v1/operations/collection/result`, ...operationsStaffMiddleware,
 router.get('/api/v1/operations/overview/folder', ...operationsStaffMiddleware, getAscensionOverViewModelHandler);
 router.post('/api/v1/ultrasound/images/upload', ...operationsStaffMiddleware, uploadUltrasoundImagesHandler);
 router.get('/api/v1/ultrasound/images/:ascensionid', ...operationsStaffMiddleware, getUltrasoundImagesHandler);
+router.get('/api/v1/ultrasound/referring-history/:ascensionid', ...operationsStaffMiddleware, getReferringHistory);
 router.delete('/api/v1/ultrasound/images/:id', ...operationsStaffMiddleware, deleteUltrasoundImageHandler);
 router.get('/api/v1/ultrasound/images/file/:filename', ...operationsStaffMiddleware, serveUltrasoundImageHandler);
 router.get('/api/v1/operations/overview/folder/open/transaction', ...operationsStaffMiddleware, getAscensionOverViewModelTransactionHandler);

@@ -4,6 +4,8 @@ import { bootstrapPatientPortal } from './PatientPortalBootstrapper';
 import { PatientPortalSettings, PatientPortalSettingsService } from './PatientPortalSettings';
 import { PatientPortalError } from './PatientPortalAccountService';
 import { loadReleasedLaboratoryReport } from '../result/LaboratoryReportData';
+import ResultSettings from '../application/appsettings/result-settings/resultSettings';
+import { hasManagerApprovalPolicy, requiresManagerApproval } from '../operations/ManagerApprovalPolicy';
 
 export type PatientResultStage = 'registered' | 'collected' | 'processing' | 'completed' | 'verified';
 
@@ -14,6 +16,8 @@ export interface ResultReleaseInput {
      paymentstatus?: string | null;
      approval?: { critical_release_hold?: unknown; requires_revalidation?: unknown; isapproved?: unknown; approvedBy?: unknown; minvalidation?: unknown } | null;
      release?: { status?: string } | null;
+     managerApprovalRequired?: boolean;
+     managerApproved?: boolean;
 }
 
 export interface ResultReleaseDecision {
@@ -57,6 +61,8 @@ export function evaluateResultRelease(input: ResultReleaseInput, settings: Pick<
                     : input.collectionStartDate ? 'collected' : 'registered';
      if (!input.resultEntryEnd) return { stage, released: false, pending: 'in_progress' };
      if (!approved) return { stage, released: false, pending: 'awaiting_verification' };
+     if (input.managerApprovalRequired && !input.managerApproved)
+          return { stage, released: false, pending: 'awaiting_release' };
      if (input.release?.status === 'withdrawn') return { stage, released: false, pending: 'awaiting_release' };
      if (settings.require_payment_for_results && String(input.paymentstatus || '').toLowerCase() !== 'paid') {
           return { stage, released: false, pending: 'awaiting_payment' };
@@ -142,17 +148,25 @@ export class PatientPortalResultService {
           if (!rows.length) return [];
 
           const ids = rows.map(row => Number(row.ascensionid));
-          const [approvals, releases] = await Promise.all([
-               connection('dbotestresultapproval').select('ascensionid', 'isapproved', 'approvedBy', 'minvalidation', 'requires_revalidation', 'lastupdatedon', connection.raw("EXISTS(SELECT 1 FROM lab_critical_events ce WHERE ce.ascensionid = dbotestresultapproval.ascensionid AND ce.resolved_at IS NULL AND JSON_EXTRACT(ce.policy_snapshot, '$.hold_release') = true) as critical_release_hold")).whereIn('ascensionid', ids),
+          const [approvals, releases, resultSettings] = await Promise.all([
+               connection('dbotestresultapproval').select('ascensionid', 'isapproved', 'approvedBy', 'minvalidation', 'requires_revalidation', 'approval_revision', 'lastupdatedon', connection.raw("EXISTS(SELECT 1 FROM lab_critical_events ce WHERE ce.ascensionid = dbotestresultapproval.ascensionid AND ce.resolved_at IS NULL AND JSON_EXTRACT(ce.policy_snapshot, '$.hold_release') = true) as critical_release_hold")).whereIn('ascensionid', ids),
                connection('patient_portal_result_releases').select('ascension_id', 'status', 'decided_at').whereIn('ascension_id', ids),
+               ResultSettings.getResultEntrySettings(this.tenantId),
           ]);
+          const managerEvents = hasManagerApprovalPolicy(resultSettings)
+               ? await connection('lab_result_manager_approval_events').select('ascensionid', 'revision').whereIn('ascensionid', ids)
+               : [];
           const approvalBy = new Map(approvals.map((row: any) => [Number(row.ascensionid), row]));
           const releaseBy = new Map(releases.map((row: any) => [Number(row.ascension_id), row]));
+          const managerEventByRevision = new Set(managerEvents.map((row: any) => `${Number(row.ascensionid)}:${Number(row.revision)}`));
 
           return rows.map(row => {
                const approval: any = approvalBy.get(Number(row.ascensionid)) || null;
                const release: any = releaseBy.get(Number(row.ascensionid)) || null;
-               const decision = evaluateResultRelease({ ...row, approval, release }, settings);
+               const revision = Number(approval?.approval_revision || 0);
+               const managerApprovalRequired = requiresManagerApproval(resultSettings, row.testid);
+               const managerApproved = managerEventByRevision.has(`${Number(row.ascensionid)}:${revision}`);
+               const decision = evaluateResultRelease({ ...row, approval, release, managerApprovalRequired, managerApproved }, settings);
                return {
                     ascensionid: Number(row.ascensionid),
                     testid: Number(row.testid),

@@ -6,6 +6,8 @@ import Registration from '../registration/registration';
 import ApplicationSettings from '../application/appsettings/appset';
 import { applyDemographicLimits, getAgeGroup } from '../creator/demographic-limits';
 import { decrypt_value } from '../../utils/encryptionModels';
+import ResultSettings from '../application/appsettings/result-settings/resultSettings';
+import { hasManagerApprovalPolicy, requiresManagerApproval } from '../operations/ManagerApprovalPolicy';
 
 /** Never turn empty, qualified ("<5"), categorical or decorated values into measurements. */
 export function trendNumber(value: unknown): number | null {
@@ -40,13 +42,26 @@ export class PatientPortalTrendService {
                .andWhere(q => q.whereNull('ds.isDeleted').orWhere('ds.isDeleted', 0))
                .select('ta.id as ascensionid', 'ta.testid', 'ta.billingid', 'tp.name as testname',
                     'ta.collectionStartDate', 'ta.processingStartDate', 'ta.resultEntryEnd', 'ds.paymentstatus',
-                    'a.isapproved', 'a.approvedBy', 'a.minvalidation', 'r.status as releaseStatus')
+                    'a.isapproved', 'a.approvedBy', 'a.minvalidation', 'a.requires_revalidation',
+                    'a.approval_revision', 'r.status as releaseStatus')
                .orderBy('ta.resultEntryEnd', 'desc').orderBy('ta.id', 'desc');
           if (testid !== undefined) query.andWhere('ta.testid', testid);
           const rows: any[] = await query;
-          return rows.filter(row => evaluateResultRelease({
-               ...row, approval: row, release: { status: row.releaseStatus },
-          }, settings).released);
+          if (!rows.length) return [];
+          const resultSettings = await ResultSettings.getResultEntrySettings(this.tenantId);
+          const managerEvents = hasManagerApprovalPolicy(resultSettings)
+               ? await connection('lab_result_manager_approval_events').select('ascensionid', 'revision')
+                    .whereIn('ascensionid', rows.map(row => Number(row.ascensionid)))
+               : [];
+          const managerEventsByRevision = new Set(managerEvents.map((event: any) =>
+               `${Number(event.ascensionid)}:${Number(event.revision)}`));
+          return rows.filter(row => {
+               const managerApprovalRequired = requiresManagerApproval(resultSettings, row.testid);
+               const managerApproved = managerEventsByRevision.has(`${Number(row.ascensionid)}:${Number(row.approval_revision || 0)}`);
+               return evaluateResultRelease({
+                    ...row, approval: row, release: { status: row.releaseStatus }, managerApprovalRequired, managerApproved,
+               }, settings).released;
+          });
      }
 
      async listTests(patientid: number) {

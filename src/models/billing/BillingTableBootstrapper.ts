@@ -2,10 +2,12 @@ import { archiveLegacyTable } from '../../database/legacy-upgrade/LegacyArchive'
 import KnexConnection from '../../database/KnexConnections';
 import {ensureLabCashierSchema} from './LabCashierWorkflow';
 import { ensureBillingIntegritySchema } from './BillingIntegritySchema';
+import { ensureReferringHistorySchema } from './ReferringHistory';
 
 export async function bootstrapBillingTables(tenantId = 1): Promise<void> {
      const connection = await KnexConnection(tenantId);
      await ensureBillingIntegritySchema(connection);
+     await ensureReferringHistorySchema(connection);
      await ensureLabCashierSchema(connection);
 
      if (await connection.schema.hasTable('dboservices')) {

@@ -178,7 +178,7 @@ export class AppointmentWorkflowService {
 
           // Patient, staff, tenant, prices and discounts come from the server, never from the browser.
           const payload = {
-               amountPayable: body.amountPayable, status: 'normal', result_delivery: body.result_delivery,
+               amountPayable: body.amountPayable, status: 'normal', result_delivery: body.result_delivery, referringHistory: body.referringHistory,
                tenantId: this.tenantId, patientId: patientid, patientid,
                employeeid: actorId, branchid, billingSource: 1, entitytype: 'general', entityId: undefined, entityid: undefined,
                referalCode: undefined, promoCode: undefined, isPromo: false, isPackageUsed: false, isConditionsUnderstood: false,

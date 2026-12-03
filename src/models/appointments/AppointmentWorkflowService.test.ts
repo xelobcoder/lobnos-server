@@ -106,10 +106,10 @@ describe("AppointmentWorkflowService.convert", () => {
 			await hooks.afterWrite(db, 900);
 			return { status: true, message: "ok", billingid: 900 };
 		});
-		const result = await service.convert(7, 11, 4, { ...body, patientid: 999, employeeid: 999, tenantId: 77 });
+		const result = await service.convert(7, 11, 4, { ...body, patientid: 999, employeeid: 999, tenantId: 77, referringHistory: 'Referral history' });
 		expect(result).toEqual({ status: true, message: "ok", billingid: 900 });
 		const payload = service.submit.mock.calls[0][0];
-		expect(payload).toMatchObject({ patientid: 9, employeeid: 11, branchid: 4, tenantId: 2, entitytype: "general", paid: 0 });
+		expect(payload).toMatchObject({ patientid: 9, employeeid: 11, branchid: 4, tenantId: 2, entitytype: "general", paid: 0, referringHistory: 'Referral history' });
 		expect(payload.cart).toEqual([{ testid: 3 }, { testid: 5 }]);
 		expect(updates).toEqual([{ table: "appointments", where: { refid: 7 }, values: expect.objectContaining({ billingid: 900, converted_by: 11 }) }]);
 	});

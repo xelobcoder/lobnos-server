@@ -8,6 +8,7 @@ import { authoritativeSubmission } from './authoritativeSubmission';
 import * as identity from './BillingRequestIdentity';
 import * as guard from './BillingFinancialGuard';
 import { minorUnits } from '../../accountingModule/utils/money';
+import { ensureReferringHistorySchema, normalizeReferringHistory, readReferringHistory, saveReferringHistory } from './ReferringHistory';
 
 let db: any, Submit: any, checkout: any;
 const request = (changes: any = {}) => ({ tenantId: 1, patientId: 7, branchid: 2, employeeid: 8, billingSource: 1,
@@ -16,6 +17,7 @@ const request = (changes: any = {}) => ({ tenantId: 1, patientId: 7, branchid: 2
     paymentDetails: { mode: 'cash', amount: 100 }, billeddate: '2026-10-02', request_key: 'ordinary-submit-00001', ...changes });
 beforeEach(async () => {
     ({ db } = await billingIntegrityDatabase(0));
+    await ensureReferringHistorySchema(db);
     await db('billing').delete();
     for (const [name, type] of Object.entries({ totalTransactionCost: 'NUMERIC', discount: 'NUMERIC', clientstatus: 'TEXT',
         isPromo: 'INTEGER', promoValue: 'NUMERIC', surcharges: 'NUMERIC', promoMethod: 'TEXT', promoCodeId: 'TEXT',
@@ -30,9 +32,12 @@ beforeEach(async () => {
         }
         static async checkValidityOfBillingID() { return true; }
         static async canAdjustBilling() { return { status: true }; }
-        async mapAndInsertServices(_t: any, rows: any[], billingid: number, _p: any, _r: any, _d: any, trx: any) {
-            for (const row of rows) await trx('dboservices').insert({ billingid, totalpayable: row.totalpayable, totalcost: row.totalcost,
+        async mapAndInsertServices(_t: any, rows: any[], billingid: number, _p: any, _r: any, _d: any, trx: any, history?: string | null) {
+            for (const row of rows) {
+                const [id] = await trx('dboservices').insert({ billingid, totalpayable: row.totalpayable, totalcost: row.totalcost,
                 paidamount: row.paidamount, outstanding: row.outstanding, amountIncurredDueTax: row.amountIncurredDueTax, paymentstatus: row.paymentstatus });
+                if (history) await saveReferringHistory(trx, id, history, 8);
+            }
             return [];
         }
         static async insertBillHistory(_t: any, trx: any, billingid: number, paymentmode: number, amount: number, employeeid: number, type: string) {
@@ -45,6 +50,7 @@ beforeEach(async () => {
         './multi/customerBillingCheckout': { CustomerBillingCheckout: { checkoutCustomerBilling: checkout } },
         './submissionPayments': { normalizeSubmissionPayments }, './authoritativeSubmission': { authoritativeSubmission },
         './BillingRequestIdentity': identity, './BillingFinancialGuard': guard,
+        './ReferringHistory': { normalizeReferringHistory },
         '../../accountingModule/utils/money': { minorUnits },
         './LabCashierWorkflow': { labCheckoutMode: async () => 'direct', requiresCashierHandoff: () => false },
         '../../LobnosAuth/user': class { async getUserRole() { return 'admin'; } },
@@ -53,7 +59,11 @@ beforeEach(async () => {
         '../operations/types': { OperationsFailures: { internalServerError: 'failed', notFound: 'missing' } },
         '../../accountingModule/integrations/BillingAccounting': { enqueueBillingReceivable: async () => {} },
         '../application/notifications/services/NotificationDispatcher': { NotificationDispatcher: { dispatch: async () => {} } },
-        '../commissions/commission-configurations': { logger: { error() {} } },
+        '../commissions/commission-configurations': { logger: { error() {}, warn() {} } },
+        '../application/sms/events/PrimeEventsDataSource': { PrimeEventsSMSDataSource: class {
+            async patientTransactionEventData() { return { status: true }; }
+            async paymentConfirmationEvent() { return { status: true }; }
+        } },
     };
     const exports: any = {};
     vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/models/billing/billing-new-client-multi.ts', 'utf8'), {
@@ -86,6 +96,17 @@ describe('ordinary route SubmitCustomerBilling production writer with synthetic 
         expect(a.billingid).toBe(b.billingid);
         expect(await db('billing')).toHaveLength(1); expect(await db('billinghx')).toHaveLength(1);
         expect((await new Submit(request(), 1).submit()).billingid).toBe(a.billingid);
+    });
+    it('saves history in the billing transaction, preserves it on retry and keeps additions separate', async () => {
+        const first = request({ referringHistory: 'First referral' });
+        const saved = await new Submit(first, 1).submit();
+        await new Submit(first, 1).submit();
+        await new Submit(request({ billingid: saved.billingid, isAdjustment: true, adjustmentType: 'addition',
+            request_key: 'ordinary-addition-referral', referringHistory: 'New referral' }), 1).submit();
+        const rows = await db('order_referring_history').orderBy('ascensionid');
+        expect(rows.map((r: any) => readReferringHistory(r.history))).toEqual(['First referral', 'New referral']);
+        await expect(new Submit({ ...first, referringHistory: 'Changed referral' }, 1).submit()).rejects.toThrow();
+        expect(await db('order_referring_history')).toHaveLength(2);
     });
     it('rejects key reuse with changed input and unknown receipt modes without writes', async () => {
         await new Submit(request(), 1).submit();

@@ -98,7 +98,12 @@ export const listOutstandingBillsHandler = async (req: Request, res: Response): 
           const search = ((req.query.search as string) || '').trim().slice(0, 100);
           const page = parseInt(req.query.page as string) || 1;
           const count = parseInt(req.query.count as string) || 25;
-          const data = await new MultiPayment(tenantId).listOutstandingBills({ startDate, endDate, search, page, count });
+          const collectibleOnly = req.query.collectibleOnly;
+          if (collectibleOnly !== undefined && collectibleOnly !== 'true' && collectibleOnly !== 'false') {
+               res.status(400).json({ success: false, message: 'collectibleOnly must be true or false' });
+               return;
+          }
+          const data = await new MultiPayment(tenantId).listOutstandingBills({ startDate, endDate, search, page, count, collectibleOnly: collectibleOnly === 'true' });
           res.status(200).json({ success: true, data });
      } catch (error) {
           console.error('Error listing outstanding bills:', error);

@@ -8,8 +8,10 @@ import ResultDeliveryClass from './resultDelivery';
 import { TestApprovalClass } from '../../models/operations/testApprovalClass';
 function setup() {
      const store = transactionalDatabase({ billing: [{ billingid: 2, branchid: 4 }, { billingid: 3, branchid: 4 }],
-          test_ascension: [{ id: 1, billingid: 2, resultEntryEnd: new Date() }, { id: 5, billingid: 2, resultEntryEnd: null }],
+          test_ascension: [{ id: 1, billingid: 2, testid: 3, resultEntryEnd: new Date() }, { id: 5, billingid: 2, testid: 3, resultEntryEnd: null }],
           dbotestresultapproval: [{ ascensionid: 1, isapproved: 1 }],
+          resultsettings: [{ id: 1, resultsEntrySettings: '{}' }],
+          lab_result_manager_approval_events: [],
      });
      vi.mocked(KnexConnection).mockResolvedValue(store.db);
      return { store, delivery: new ResultDeliveryClass(2, 1, 4) };
@@ -47,8 +49,10 @@ describe('result delivery reconciliation', () => {
      it('allows delivery of a revalidated amendment when facility sign-off is disabled', async () => {
           const store = transactionalDatabase({
                billing: [{ billingid: 2, branchid: 4 }],
-               test_ascension: [{ id: 1, billingid: 2, resultEntryEnd: new Date() }],
+               test_ascension: [{ id: 1, billingid: 2, testid: 3, resultEntryEnd: new Date() }],
                dbotestresultapproval: [{ ascensionid: 1, isapproved: 1, approval_revision: 2 }],
+               resultsettings: [{ id: 1, resultsEntrySettings: '{}' }],
+               lab_result_manager_approval_events: [],
                lab_access_settings: [{ id: 1, require_amendment_signoff: 0 }],
                lab_report_versions: [{ id: 1, ascensionid: 1, revision: 1 }],
           });
@@ -99,6 +103,19 @@ describe('result delivery reconciliation', () => {
           await expect(delivery.updateResultDeliveryLog({ ...entry(), billingid: 3 })).rejects.toThrow('does not belong');
           await expect(delivery.updateResultDeliveryLog({ ...entry(), ascensionid: 5 })).rejects.toThrow('finalized');
           expect(store.rows('result_delivery_attempts')).toHaveLength(0);
+     });
+     it('blocks delivery for selected tests until manager approval is recorded for the current revision', async () => {
+          const { store, delivery } = setup();
+          await store.db.transaction(async (trx: any) => {
+               await trx('resultsettings').where({ id: 1 }).forUpdate().first();
+               await trx('resultsettings').where({ id: 1 }).update({
+                    resultsEntrySettings: JSON.stringify({ managerApprovalRequiredTestIds: [3] }),
+               });
+          });
+          await expect(delivery.updateResultDeliveryLog(entry())).rejects.toMatchObject({ code: 'MANAGER_APPROVAL_REQUIRED' });
+          expect(store.rows('result_delivery_attempts')).toHaveLength(0);
+          await store.db.transaction((trx: any) => trx('lab_result_manager_approval_events').insert({ ascensionid: 1, revision: 0 }));
+          expect(await delivery.updateResultDeliveryLog(entry())).toBe(1);
      });
      it('marks only finalized tests in a whole-bill delivery', async () => {
           const { store, delivery } = setup();

@@ -14,6 +14,7 @@ import { OperationsFailures } from "../operations/types";
 import ResultDeliveryClass from "../../controllers/result/resultDelivery";
 import { FinancialFinalizationGuard } from "../../accountingModule/services/FinancialFinalizationGuard";
 import { resolveTestDeliveryPreference } from "./resultDeliveryDefaults";
+import { saveReferringHistory } from './ReferringHistory';
 
 export class BillingSharedRepo {
      private static calculateTotalDiscount(data: any[]) {
@@ -610,7 +611,7 @@ export class BillingSharedRepo {
      }
 
 
-     public async mapAndInsertServices(tenantId: number, allEntries: any[], billingid: number, patientId: number, result_delivery: any, billeddate: any, trx?: any) {
+     public async mapAndInsertServices(tenantId: number, allEntries: any[], billingid: number, patientId: number, result_delivery: any, billeddate: any, trx?: any, referringHistory?: string | null) {
           try {
                const servicesMap = allEntries.map((service) => {
                     return [
@@ -656,14 +657,14 @@ export class BillingSharedRepo {
                     ];
                });
 
-               const loadAllServices = await this.loadMultipleServices(servicesMap, billingid, tenantId, patientId, result_delivery, trx);
+               const loadAllServices = await this.loadMultipleServices(servicesMap, billingid, tenantId, patientId, result_delivery, trx, referringHistory);
                return loadAllServices;
           } catch (err: any) {
                await trx.rollback();
                throw err;
           }
      }
-     public async loadMultipleServices(services: any[], billingid: number, tenantId: number, patientId: number, result_delivery: any, trx?: any) {
+     public async loadMultipleServices(services: any[], billingid: number, tenantId: number, patientId: number, result_delivery: any, trx?: any, referringHistory?: string | null) {
           const insertionErrors = [];
           const queryRunner = trx || await KnexConnection(tenantId);
 
@@ -767,6 +768,9 @@ export class BillingSharedRepo {
                               const ascensionid = await BillingSharedRepo.AddtoTestAscenstion(tenantId, serviceid, billingid, item[1], queryRunner);
                               if (!ascensionid || typeof ascensionid !== "number") {
                                    throw new Error(billErrors.unableToLoadTestAscension);
+                              }
+                              if (referringHistory) {
+                                   await saveReferringHistory(queryRunner, ascensionid, referringHistory, Number(employeeid));
                               }
                               const deliveryPreference = resolveTestDeliveryPreference(result_delivery, trackId, employeeid);
                               await new ResultDeliveryClass(billingid, tenantId).setMultipleTestResultDeliveryPreferences(

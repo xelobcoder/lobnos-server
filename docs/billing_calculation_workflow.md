@@ -2,6 +2,20 @@
 
 This document explains how billing calculations are performed in the backend codebase, including the order of operations and the meaning of key fields.
 
+## Referring clinical history
+
+Billing can optionally capture the referring doctor's history, separately from
+the billing note. It applies to each test added in that submission; later
+additions have their own history and do not change earlier orders. Suspended
+transactions retain the history. It is not automatically copied from a generic
+billing note or added to printed reports.
+
+The ultrasound workspace displays it read-only for authorized imaging staff in
+the order's branch. The sonographer's editable clinical history remains
+separate. Existing orders have no referring history unless it was captured
+when they were billed. The schema is created by the tenant billing bootstrap
+before this feature is used.
+
 ## Current financial controls
 
 - Missing or empty tenant billing-adjustment settings are initialized and
@@ -51,6 +65,13 @@ This document explains how billing calculations are performed in the backend cod
   refunds, voids, deletions, receipt changes and financial edits even when an
   attempted operation supplies a newer date. Unverified closure status disables
   financial changes; receipts and history remain available for inspection.
+- Cash Collection defaults its outstanding directory to the current local day.
+  It requests `GET /api/v1/billing/client/outstanding-list` with
+  `collectibleOnly=true`, excluding signed-off bills, finalized days, record
+  locks and historical migration locks before calculating totals or pagination.
+  Without that parameter, the endpoint retains its existing all-outstanding
+  behavior. Closed balances are not changed; explicit bill searches and
+  all-status searches can still display closed records read-only.
 - Daily close defaults to three distinct employees: preparer, authorized Finance
   Manager reviewer, and authorized Facility Owner finalizer. An administrator who
   submits is the preparer, not a downgraded accountant; submission does not lock

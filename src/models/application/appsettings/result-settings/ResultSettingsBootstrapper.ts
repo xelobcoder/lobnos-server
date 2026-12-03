@@ -38,6 +38,7 @@ export const DEFAULT_RESULT_ENTRY_SETTINGS: ResultEntrySettings = {
      sendLoginEmailNotificationAfterResultEdit: 0, monitorForCriticalValues: 1,
      notifyClientOnResultReady: 0, notificationType: 'Email', staffQualifiedToValidationResult: [],
      requireDifferentValidatorFromResultAuthor: false, requireManagerApprovalBeforeRelease: false,
+     managerApprovalRequiredTestIds: [],
      resultReleasePolicy: 'selected_staff',
      staffQualifiedToReleaseResult: [], allowResultAuthorToRelease: false, requireDifferentReleaserFromValidator: false,
 };

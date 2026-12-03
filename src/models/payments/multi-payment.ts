@@ -7,6 +7,7 @@ import { minorUnits, sumMinor } from '../../accountingModule/utils/money';
 import { enqueueBillingWriteOff } from '../../accountingModule/integrations/BillingAccounting';
 import { enqueueBillingPayment } from "../../accountingModule/integrations/BillingAccounting";
 import { lockMutableBill, withBillingClosure } from '../billing/BillingFinancialGuard';
+import { completeSalesClosurePredicate } from '../billing/sales/SalesClosure';
 import { resolveBillingPayers } from '../../accountingModule/services/BillingPayer';
 
 
@@ -274,7 +275,7 @@ export default class MultiPayment {
           }
      }
 
-     public async listOutstandingBills({ startDate, endDate, search, page = 1, count = 25 }: { startDate?: string; endDate?: string; search?: string; page?: number; count?: number }) {
+     public async listOutstandingBills({ startDate, endDate, search, page = 1, count = 25, collectibleOnly = false }: { startDate?: string; endDate?: string; search?: string; page?: number; count?: number; collectibleOnly?: boolean }) {
           const connection = await this.connection;
           const pageSize = Math.min(Math.max(count, 1), 100);
           const offset = (Math.max(page, 1) - 1) * pageSize;
@@ -283,6 +284,9 @@ export default class MultiPayment {
                const q = connection(`${this.billingTable} as b`)
                     .leftJoin('new_patients as p', 'p.patientid', 'b.patientid')
                     .where('b.outstanding', '>', 0);
+               if (collectibleOnly) {
+                    q.whereRaw(`NOT COALESCE(${completeSalesClosurePredicate('b')}, 0)`);
+               }
                if (startDate && endDate) q.whereRaw('DATE(b.billedon) BETWEEN ? AND ?', [startDate, endDate]);
                if (search) {
                     const like = `%${search}%`;

@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import knex from 'knex';
 import { memorySmsDb } from '../testing/MemorySmsDb';
 
-const mocks = vi.hoisted(() => ({ connection: vi.fn(), event: vi.fn(), active: vi.fn(), company: vi.fn(), enqueue: vi.fn() }));
+const mocks = vi.hoisted(() => ({ connection: vi.fn(), event: vi.fn(), active: vi.fn(), company: vi.fn(), enqueue: vi.fn(), resultSettings: vi.fn() }));
 vi.mock('../../../../database/KnexConnections', () => ({ default: mocks.connection }));
 vi.mock('../SmsActivation', () => ({ isSmsActive: mocks.active }));
 vi.mock('../../../settings/companyProfile', () => ({ getAllCompanyProfiles: mocks.company }));
 vi.mock('./PrimesmsEventsRepository', () => ({ PrimesmsEventsRepository: class { findByCode = mocks.event; } }));
+vi.mock('../../appsettings/result-settings/resultSettings', () => ({ default: { getResultEntrySettings: mocks.resultSettings } }));
 vi.mock('../SmsCampaignService', () => ({
      smsFailure: (message: string, statusCode = 400) => { throw Object.assign(new Error(message), { statusCode }); },
      SmsCampaignService: class {
@@ -30,6 +31,7 @@ function setup() {
           dbotestresultapproval: [{ ascensionid: 7, isapproved: 1, approval_revision: 3 }, { ascensionid: 8, isapproved: 1, approval_revision: 1 }],
           test_panels: [{ id: 100221, name: 'Ultrasound' }, { id: 100224, name: 'FBC' }, { id: 100225, name: 'Slow test' }, { id: 100226, name: 'Pending approval' }],
           lab_critical_events: [], primesmsjobrecipients: [], primesmsjobs: [],
+          lab_result_manager_approval_events: [],
      });
      const jobs = new Map<string, number>();
      mocks.enqueue.mockImplementation(async (trx, message, phone, eventcode, refid, employeeid, category, key) => {
@@ -46,6 +48,7 @@ beforeEach(() => {
      mocks.event.mockResolvedValue({ active: true });
      mocks.active.mockResolvedValue(true);
      mocks.company.mockResolvedValue({ name: 'Prime Laboratory Software', phonenumber: '0200000000' });
+     mocks.resultSettings.mockResolvedValue({});
 });
 describe('selected-result readiness and message scope', () => {
      it('lists ready and delayed tests independently, including missing approvals', async () => {
@@ -53,6 +56,15 @@ describe('selected-result readiness and message scope', () => {
           const workspace = await service.workspace(actor, 2, 4);
           expect(workspace.tests.map(test => test.status)).toEqual(['ready', 'ready', 'entry_pending', 'approval_pending']);
           expect(workspace.smsAvailable).toBe(true);
+     });
+     it('prevents selected tests from being announced before manager approval of the current revision', async () => {
+          const { service, db } = setup();
+          mocks.resultSettings.mockResolvedValue({ managerApprovalRequiredTestIds: [100221] });
+          const pending = await service.workspace(actor, 2);
+          expect(pending.tests[0]).toMatchObject({ status: 'manager_approval_pending' });
+          await expect(service.preview(actor, 2, { ascensionids: [7] })).rejects.toThrow('Manager approval');
+          await db('lab_result_manager_approval_events').insert({ ascensionid: 7, revision: 3 });
+          expect((await service.workspace(actor, 2)).tests[0].status).toBe('ready');
      });
      it('previews one ready imaging test while other results remain pending and never queues on preview', async () => {
           const { service, db } = setup();

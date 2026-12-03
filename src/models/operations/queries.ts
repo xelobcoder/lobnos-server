@@ -184,12 +184,22 @@ export enum OperationsStages {
   RELEASED = 'RELEASED'
 }
 
-export function currentResultReleaseCondition(ascensionId: string, revision: string, requireManagerApproval = false): string {
+function managerApprovalPredicate(ascensionId: string, revision: string, requireManagerApproval = false, requiredTestIds: number[] = []): string {
+  const validIds = [...new Set(requiredTestIds.filter(id => Number.isSafeInteger(id) && id > 0))];
+  if (!requireManagerApproval && !validIds.length) return '';
+  const applies = requireManagerApproval ? '1 = 1' : `ta.testid IN (${validIds.join(',')})`;
+  return `(NOT (${applies}) OR EXISTS (SELECT 1 FROM lab_result_manager_approval_events ma WHERE ma.ascensionid = ${ascensionId} AND ma.revision = ${revision}))`;
+}
+
+function managerApprovalCondition(ascensionId: string, revision: string, requireManagerApproval = false, requiredTestIds: number[] = []): string {
+  const predicate = managerApprovalPredicate(ascensionId, revision, requireManagerApproval, requiredTestIds);
+  return predicate ? ` AND ${predicate}` : '';
+}
+
+export function currentResultReleaseCondition(ascensionId: string, revision: string, requireManagerApproval = false, requiredTestIds: number[] = []): string {
   const signedRevision = `(EXISTS (SELECT 1 FROM lab_result_release_events re WHERE re.ascensionid = ${ascensionId} AND re.revision = ${revision})
       OR EXISTS (SELECT 1 FROM lab_report_versions rv WHERE rv.ascensionid = ${ascensionId} AND rv.revision = ${revision} AND rv.signed_by IS NOT NULL))`;
-  const managerApproval = requireManagerApproval
-    ? ` AND EXISTS (SELECT 1 FROM lab_result_manager_approval_events ma WHERE ma.ascensionid = ${ascensionId} AND ma.revision = ${revision})`
-    : '';
+  const managerApproval = managerApprovalCondition(ascensionId, revision, requireManagerApproval, requiredTestIds);
   return `(${signedRevision}${managerApproval})`;
 }
 
@@ -207,29 +217,28 @@ export function currentResultPrintAvailabilityCondition(
   revision: string,
   requireExplicitRelease: boolean,
   requireManagerApproval = false,
+  requiredTestIds: number[] = [],
 ): string {
   if (requireExplicitRelease) {
-    return currentResultReleaseCondition(ascensionId, revision, requireManagerApproval);
+    return currentResultReleaseCondition(ascensionId, revision, requireManagerApproval, requiredTestIds);
   }
 
-  const managerApproval = requireManagerApproval
-    ? ` AND EXISTS (SELECT 1 FROM lab_result_manager_approval_events ma WHERE ma.ascensionid = ${ascensionId} AND ma.revision = ${revision})`
-    : '';
+  const managerApproval = managerApprovalCondition(ascensionId, revision, requireManagerApproval, requiredTestIds);
   return `(${currentResultValidatedCondition(ascensionId)}${managerApproval})`;
 }
 
 export const q_get_all_test_ready_for_various_stages = function (currentQuery: string, stage: string, bypassProcessing = false,
-  policy: { bypassCollection?: boolean; bypassSampleValidation?: boolean; requireManagerApproval?: boolean; requireExplicitResultRelease?: boolean } = {}): string | null {
+  policy: { bypassCollection?: boolean; bypassSampleValidation?: boolean; requireManagerApproval?: boolean; requiredManagerApprovalTestIds?: number[]; requireExplicitResultRelease?: boolean } = {}): string | null {
   if (stage === OperationsStages.SIGN_RELEASE || stage === OperationsStages.RELEASED) {
     const validated = q_get_all_test_ready_for_various_stages(currentQuery, OperationsStages.VALIDATED, bypassProcessing, policy);
     if (policy.requireExplicitResultRelease === false) {
-      if (stage === OperationsStages.SIGN_RELEASE) return validated + ' AND 1 = 0';
-      return policy.requireManagerApproval
-        ? validated + ` AND EXISTS (SELECT 1 FROM lab_result_manager_approval_events ma WHERE ma.ascensionid = ta.id AND ma.revision = COALESCE(dta.approval_revision, 0))`
-        : validated;
+      const approval = managerApprovalPredicate('ta.id', 'COALESCE(dta.approval_revision, 0)', policy.requireManagerApproval, policy.requiredManagerApprovalTestIds);
+      if (stage === OperationsStages.SIGN_RELEASE)
+        return approval ? validated + ` AND NOT ${approval}` : validated + ' AND 1 = 0';
+      return approval ? validated + ` AND ${approval}` : validated;
     }
     const revision = 'COALESCE(dta.approval_revision, 0)';
-    const release = currentResultReleaseCondition('ta.id', revision, Boolean(policy.requireManagerApproval));
+    const release = currentResultReleaseCondition('ta.id', revision, Boolean(policy.requireManagerApproval), policy.requiredManagerApprovalTestIds);
     return validated + ` AND ${stage === OperationsStages.SIGN_RELEASE ? 'NOT ' : ''}${release}`;
   }
   let query = currentQuery;

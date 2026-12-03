@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), patient: vi.fn(), company: vi.fn(), connection: vi.fn() }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), patient: vi.fn(), company: vi.fn(), connection: vi.fn(), resultSettings: vi.fn() }));
 vi.mock('../result/LaboratoryReportData', () => ({ loadReleasedLaboratoryReport: mocks.load }));
 vi.mock('../settings/companyProfile', () => ({ getAllCompanyProfiles: mocks.company }));
 vi.mock('./PatientPortalBootstrapper', () => ({
@@ -9,7 +9,10 @@ vi.mock('./PatientPortalBootstrapper', () => ({
 vi.mock('./PatientPortalSettings', () => ({
      PatientPortalSettingsService: class { async get() { return { result_release_policy: 'approved', require_payment_for_results: true }; } },
 }));
-import { PatientPortalResultService, portalResultDateRange, isResultApproved } from './PatientPortalResultService';
+vi.mock('../application/appsettings/result-settings/resultSettings', () => ({
+     default: { getResultEntrySettings: mocks.resultSettings },
+}));
+import { PatientPortalResultService, portalResultDateRange, isResultApproved, evaluateResultRelease } from './PatientPortalResultService';
 import knex from 'knex';
 
 describe('patient canonical laboratory reports', () => {
@@ -17,6 +20,7 @@ describe('patient canonical laboratory reports', () => {
           vi.clearAllMocks();
           mocks.patient.mockResolvedValue({ firstname: 'Ama', lastname: 'Patient', fullpatientid: 'P021' });
           mocks.company.mockResolvedValue({ name: 'Facility' });
+          mocks.resultSettings.mockResolvedValue({});
           mocks.connection.mockResolvedValue(() => ({ select: () => ({ where: () => ({ first: mocks.patient }) }) }));
      });
      const test = (released: boolean, testid = 8) => ({
@@ -129,5 +133,19 @@ describe('amended result release gate', () => {
      it('withholds edited results even if a stale approval summary remains set', () => {
           expect(isResultApproved({ isapproved: 1, approvedBy: '7,8', minvalidation: 2, requires_revalidation: 1 })).toBe(false);
           expect(isResultApproved({ isapproved: 1, approvedBy: '7,8', minvalidation: 2, requires_revalidation: 0 })).toBe(true);
+     });
+     it('withholds selected-test results from patients until manager approval for the current revision', async () => {
+          expect(evaluateResultRelease({
+               resultEntryEnd: '2026-10-18',
+               approval: { isapproved: 1, requires_revalidation: 0 },
+               managerApprovalRequired: true, managerApproved: false,
+          }, { result_release_policy: 'approved', require_payment_for_results: false }))
+               .toMatchObject({ released: false, pending: 'awaiting_release' });
+          expect(evaluateResultRelease({
+               resultEntryEnd: '2026-10-18',
+               approval: { isapproved: 1, requires_revalidation: 0 },
+               managerApprovalRequired: true, managerApproved: true,
+          }, { result_release_policy: 'approved', require_payment_for_results: false }))
+               .toMatchObject({ released: true, pending: null });
      });
 });

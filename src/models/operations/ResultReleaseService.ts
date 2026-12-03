@@ -6,6 +6,7 @@ import { controlsFail } from './LabAccessPolicy';
 import { captureReportRevision, isExplicitResultReleaseRequired } from './ResultReleaseGuard';
 import { archiveLaboratoryReport, clinicalReportHash } from '../result/LaboratoryReportVersions';
 import { InstrumentMaintenanceService } from '../QualityControl/InstrumentMaintenanceService';
+import { requiresManagerApproval } from './ManagerApprovalPolicy';
 
 export interface ResultReleaseActor {
      tenantId: number;
@@ -41,7 +42,7 @@ export async function getResultReleaseWorkflows(
      const ids = [...new Set(ascensionids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
      if (!ids.length) return {} as Record<number, any>;
      const [orders, approvals, settings, authors, managerEvents, releaseEvents, signedVersions, instrumentAssignments] = await Promise.all([
-          db('test_ascension').whereIn('id', ids).select('id', 'resultEntryEnd'),
+          db('test_ascension').whereIn('id', ids).select('id', 'testid', 'resultEntryEnd'),
           db('dbotestresultapproval').whereIn('ascensionid', ids),
           ResultSettings.getResultEntrySettings(tenantId),
           db('test_results').whereIn('ascensionid', ids).whereNotNull('employeeid').select('ascensionid', 'employeeid'),
@@ -81,7 +82,7 @@ export async function getResultReleaseWorkflows(
           const differentValidatorRequired = Boolean(settings?.requireDifferentValidatorFromResultAuthor);
           const differentValidatorSatisfied = !differentValidatorRequired || authorIds.size > 0 && !authorValidated;
           const explicitReleaseRequired=isExplicitResultReleaseRequired(settings?.requireExplicitResultRelease);
-          const managerApprovalRequired = Boolean(settings?.requireManagerApprovalBeforeRelease);
+          const managerApprovalRequired = requiresManagerApproval(settings, order?.testid);
           const managerApproval = managerEvents.find((event: any) =>
                Number(event.ascensionid) === ascensionid && Number(event.revision) === revision);
           const managerApproved = Boolean(managerApproval);

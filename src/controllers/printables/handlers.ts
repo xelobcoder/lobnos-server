@@ -3,7 +3,8 @@ import ResultSettings from "../../models/application/appsettings/result-settings
 import KnexConnection from "../../database/KnexConnections";
 import ApplicationSettings from "../../models/application/appsettings/appset";
 import { normalizeRole } from "../../middleware/roles";
-import { captureReportRevision } from "../../models/operations/ResultReleaseGuard";
+import { assertManagerApprovalForBillingTest, captureReportRevision } from "../../models/operations/ResultReleaseGuard";
+import { assertLabTestAccess } from "../../models/operations/LabAccessPolicy";
 import { Request, response, Response } from "express";
 import ResultPrint from "../../models/result/resultPrint";
 import { getBillingInvoiceData } from "../../models/invoice/invoice";
@@ -129,12 +130,21 @@ export const previewReport = async (
           const bill = await db('billing').where({ billingid: parsedBillingid }).first('branchid');
           if (!bill || (actor.branch != null && Number(bill.branchid) !== Number(actor.branch)))
                return customError("Ordered test not found in your branch", 404, response);
+          const orders = await db('test_ascension').where({ billingid: parsedBillingid, testid: parsedTestId }).select('id');
+          if (!orders.length) return customError("Ordered test not found", 404, response);
           if (['crm', 'customerservicerepresentative'].includes(normalizeRole(actor.role))) {
                const settings = await new ApplicationSettings().getAllAppSettings(tenantId);
                if (Number(settings?.allowCrmToPrintResult) !== 1)
                     return customError("CRM printing is disabled by the application settings", 403, response);
-               const orders = await db('test_ascension').where({ billingid: parsedBillingid, testid: parsedTestId }).select('id');
-               if (!orders.length) return customError("Ordered test not found", 404, response);
+          }
+          if (normalizeRole(actor.role) === 'scientist') {
+               // This legacy endpoint is also the internal result-entry preview, not an issuance.
+               // Restrict it to laboratory work the scientist may review, including every matching order.
+               for (const order of orders) await assertLabTestAccess(db, actor, Number(order.id));
+          } else {
+               await assertManagerApprovalForBillingTest(db, parsedBillingid, parsedTestId);
+          }
+          if (['crm', 'customerservicerepresentative'].includes(normalizeRole(actor.role))) {
                for (const order of orders) await captureReportRevision(db, Number(order.id), 'print');
           }
           const result = await new ResultPrint(0).previewReport(tenantId, parsedBillingid, parsedTestId);

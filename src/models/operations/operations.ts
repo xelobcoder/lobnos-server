@@ -25,6 +25,7 @@ import ImagingResultAuditRepository from "./imaging/ImagingResultAuditRepository
 import KnexConnection from "../../database/KnexConnections";
 import ApplicationSettings from "../application/appsettings/appset";
 import { isExplicitResultReleaseRequired } from "./ResultReleaseGuard";
+import { managerApprovalTestIds } from "./ManagerApprovalPolicy";
 
 export default class Operations {
      private billingid: number;
@@ -191,11 +192,13 @@ export default class Operations {
                const currentRevision = 'COALESCE((SELECT dta.approval_revision FROM dbotestresultapproval dta WHERE dta.ascensionid = ta.id LIMIT 1), 0)';
                const requireManagerApproval = resultSettings?.requireManagerApprovalBeforeRelease === true
                     || Number(resultSettings?.requireManagerApprovalBeforeRelease) === 1;
+               const requiredManagerApprovalTestIds = managerApprovalTestIds(resultSettings);
                const explicitReleaseRequired = isExplicitResultReleaseRequired(resultSettings?.requireExplicitResultRelease);
                const releaseCondition = currentResultReleaseCondition(
                     'ta.id',
                     currentRevision,
                     requireManagerApproval,
+                    requiredManagerApprovalTestIds,
                );
                const validatedCondition = currentResultValidatedCondition('ta.id');
                const printAvailabilityCondition = currentResultPrintAvailabilityCondition(
@@ -203,6 +206,7 @@ export default class Operations {
                     currentRevision,
                     explicitReleaseRequired,
                     requireManagerApproval,
+                    requiredManagerApprovalTestIds,
                );
                let whereConditions = `WHERE (d.department IS NULL OR LOWER(d.department) <> 'ultrasound') AND rf.isRefundCompleted = 0 AND dbo.status <> 'voided' AND dbo.status <> 'refunded'`;
 
@@ -461,7 +465,7 @@ export default class Operations {
      private static async generateAscensionQuery(
           queryParams: ascensionStageRequestQueryTypes,
           bypassProcessing = false,
-          workflowPolicy: { bypassCollection?: boolean; bypassSampleValidation?: boolean; requireManagerApproval?: boolean; requireExplicitResultRelease?: boolean } = {},
+          workflowPolicy: { bypassCollection?: boolean; bypassSampleValidation?: boolean; requireManagerApproval?: boolean; requiredManagerApprovalTestIds?: number[]; requireExplicitResultRelease?: boolean } = {},
      ): Promise<{ conditions: (string | Date)[]; finalQuery: string }> {
           const {
                from,
@@ -733,6 +737,7 @@ export default class Operations {
                     bypassCollection: Number(settings?.byPassCollection) === 1,
                     bypassSampleValidation: Number(settings?.byPassSampleValidation) === 1,
                     requireManagerApproval: Boolean(releaseSettings?.requireManagerApprovalBeforeRelease),
+                    requiredManagerApprovalTestIds: managerApprovalTestIds(releaseSettings),
                     requireExplicitResultRelease: isExplicitResultReleaseRequired(releaseSettings?.requireExplicitResultRelease),
                });
                let query = finalQuery;
