@@ -23,6 +23,7 @@ import { bootstrapAccountingTables, processPendingOutbox, startAccountingWorker 
 import { bootstrapInAppNotificationTables } from "../models/application/in-app-notifications/InAppNotificationBootstrapper";
 import { bootstrapResultValueAnalyticsTables } from "../models/result-value-analytics/ResultValueAnalyticsBootstrapper";
 import { bootstrapReportTables } from "../models/reports/ReportBootstrapper";
+import { ensureResearchSchema } from "../models/research/ResearchSchema";
 import { bootstrapResultSafetyTables } from "../models/results/ResultSafetyBootstrapper";
 import { bootstrapLoginAccountSchema } from "../models/auth/LoginUsernameBootstrapper";
 import { ensureLoginAttemptSecurity } from "../models/auth/LoginAttemptSecurity";
@@ -145,6 +146,7 @@ export async function bootstrapTenants(): Promise<{ readyTenants: number[]; acco
                     await bootstrapTestPanelConfigurationApproval(await KnexConnection(tenant.tenantId));
                     await bootstrapAmrTables(tenantConnection);
                     await migrateAmrEnabled(tenantConnection);
+                    await ensureResearchSchema(tenantConnection);
                } catch (error: any) {
                     logger.error(`[Bootstrap] Tenant ${tenant.tenantId} (${tenant.facilityCode}) maintenance schema upgrade failed for database ${tenant.databaseName}: ${error?.message || error}`);
                     throw error;
@@ -230,6 +232,7 @@ export async function runApplicationBootstrappers(
      await bootstrapSmsProviderSettings(tenantId);
      await bootstrapResultValueAnalyticsTables(tenantId, strict);
      await bootstrapReportTables(tenantId);
+     await ensureResearchSchema(await KnexConnection(tenantId));
      await bootstrapResultSafetyTables(tenantId);
      await bootstrapTestReportSettingsTable(tenantId);
      await bootstrapResultSettings(tenantId);

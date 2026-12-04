@@ -34,7 +34,7 @@ import { PasswordRecoveryService } from './PasswordRecoveryService';
 
 function database(accounts: Record<string, Row[]>) {
      const tables: Record<string, Row[]> = { password_reset_otps: [], login_attempt_security: [], portal_login_attempt_security: [], ...accounts };
-     const failures = { revoke: false };
+     const failures = { revoke: false, googleRevoke: false };
      const connection = (table: string) => {
           const name = table.split(' as ')[0];
           const filters: Array<(row: Row) => boolean> = [];
@@ -70,6 +70,7 @@ function database(accounts: Record<string, Row[]>) {
                     tables[name].filter(matches).forEach((row) => { row[column] = Number(row[column]) + value; });
                },
                del: async () => {
+                    if (name === 'patient_portal_google_identities' && failures.googleRevoke) throw new Error('Google identity storage unavailable');
                     tables[name] = tables[name].filter((row) => !matches(row));
                },
                insert: (row: Row) => ({
@@ -95,7 +96,7 @@ function database(accounts: Record<string, Row[]>) {
           return next;
      };
      return {
-          connection: Object.assign(connection, { schema: { hasTable: async () => true }, transaction }),
+          connection: Object.assign(connection, { schema: { hasTable: async (name: string) => name === 'patient_portal_google_identities' ? !!tables[name] : true }, transaction }),
           tables,
           failures,
      };
@@ -120,6 +121,7 @@ describe('tenant-local password recovery', () => {
                     { employeeid: 99, loginSessionId: 'other-user', loggedout: false },
                ],
                patient_portal_accounts: [{ patientid: 42, session_version: 3 }, { patientid: 99, session_version: 7 }],
+               patient_portal_google_identities: [{ patientid: 42 }, { patientid: 99 }],
           });
           mocks.connect.mockResolvedValue(db.connection);
           return { ...db, service: new PasswordRecoveryService(123) };
@@ -208,6 +210,7 @@ describe('tenant-local password recovery', () => {
           expect(tables[table][0]).toMatchObject({ password: 'hashed:New-Password2026', ...flags });
           expect(tables.roles[0].password).toBe('old');
           expect(tables.patient_portal_accounts.map(row => row.session_version)).toEqual(type === 'patient' ? [4, 7] : [3, 7]);
+          expect(tables.patient_portal_google_identities.map(row => row.patientid)).toEqual(type === 'patient' ? [99] : [42, 99]);
           expect(tables.portal_login_attempt_security).toHaveLength(2);
           expect(tables.portal_login_attempt_security.some(row=>row.account_type===type&&row.account_id===42)).toBe(false);
      });
@@ -220,6 +223,18 @@ describe('tenant-local password recovery', () => {
           expect(tables.roles[0].password).toBe('old');
           expect(tables.password_reset_otps).toHaveLength(1);
           expect(tables.loginlogs.every(row => row.loggedout === false)).toBe(true);
+     });
+
+     it('rolls back patient recovery when Google unlink fails, and works before the Google migration', async () => {
+          const { service, tables, failures } = setup();
+          seed(tables, { entity_type: 'patient', verified_at: new Date() });
+          failures.googleRevoke = true;
+          await expect(service.resetPassword('patient', 42, '123456', 'New-Password2026')).rejects.toThrow('Google identity storage unavailable');
+          expect(tables.patients_credentials[0].password).toBe('old');
+          expect(tables.patient_portal_accounts[0].session_version).toBe(3);
+          expect(tables.password_reset_otps).toHaveLength(1);
+          delete tables.patient_portal_google_identities;
+          expect(await service.resetPassword('patient', 42, '123456', 'New-Password2026')).toBe(true);
      });
 
      it('leaves sessions untouched for an invalid reset code', async () => {

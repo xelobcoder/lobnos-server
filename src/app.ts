@@ -100,6 +100,7 @@ import InterfacingDevicesRouterT from "./routes/settings/devices/medicalInterfac
 import employeeSettingsRouter from "./models/settings/users/routes/employeeSettingsRoutes";
 import accountingRouter from "./controllers/accounting/route";
 import reportsRouter from "./controllers/reports/route";
+import researchRouter from "./controllers/research/route";
 import staffFocRouter from "./controllers/foc/routes";
 import physicalSampleRouter from "./controllers/samples/physicalSampleRoutes";
 import { redisConnection } from "./accountingModule/queue/redisConnection";
@@ -261,6 +262,7 @@ app.use(notificationsRouter);
 app.use(employeeSettingsRouter);
 app.use(accountingRouter);
 app.use(reportsRouter);
+app.use(researchRouter);
 app.use(staffFocRouter);
 app.use("/api/v1/physical-samples", physicalSampleRouter);
 

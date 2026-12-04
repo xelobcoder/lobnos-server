@@ -39,9 +39,13 @@ vi.mock('../../models/security/SignInLocation', () => ({ resolveSignInLocation: 
 
 import { checkTokenExists, patientRouteAllowed } from '../../middleware/validateTenancy';
 import { configuration } from '../../hooks/configuration';
-import { createInvitation, getInvitations, getResults, getSamples, getSampleHistory, patientPortalRouter, requirePatientSession, requireStaff, resendInvitation } from './route';
+import { createInvitation, getInvitations, getResults, getSamples, getSampleHistory, googleLinkComplete, googleLinkStart, googleLoginComplete, googleLoginStart, googleStatus, googleUnlink, patientPortalRouter, publicPatientPortalRouter, requirePatientSession, requireStaff, resendInvitation } from './route';
 import { PatientPortalResultService } from '../../models/patient-portal/PatientPortalResultService';
 import { PatientPortalSampleService } from '../../models/patient-portal/PatientPortalSampleService';
+import { PatientPortalGoogle } from '../../models/patient-portal/PatientPortalGoogle';
+import { PatientPortalError } from '../../models/patient-portal/PatientPortalAccountService';
+import { resolvePublicTenant } from '../../middleware/resolveLoginTenant';
+import * as licenseEnforcement from '../../licensing/enforcement';
 import { authenticatePatientPortal, logoutUser } from '../logins/authHandlers';
 
 const SECRET = 'portal-test-signing-key';
@@ -379,6 +383,177 @@ describe('patient portal authentication boundaries', () => {
           expect(res.send.mock.calls[0][0]).not.toHaveProperty('accessToken');
      });
 
+     it('requires an allowed origin and fresh password verification before starting a patient-bound link', async () => {
+          vi.stubEnv('PATIENT_GOOGLE_ENABLED', 'true');
+          vi.stubEnv('PATIENT_GOOGLE_CLIENT_ID', '123-example.apps.googleusercontent.com');
+          vi.stubEnv('PATIENT_GOOGLE_ORIGINS', 'https://portal.example.test');
+          const start = vi.spyOn(PatientPortalGoogle.prototype, 'start').mockResolvedValue({ challenge: 'challenge', nonce: 'nonce', expiresIn: 300 });
+          const req: any = {
+               get: () => 'https://evil.example.test', is: () => 'application/json',
+               query: { tenantId: '4' }, authUser: { patientid: 21, sessionVersion: 2, tenantId: 4 },
+               body: { currentPassword: 'wrong', patientid: 999 },
+          };
+          try {
+               let res = response();
+               await googleLinkStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(403);
+               expect(mocks.authenticate).not.toHaveBeenCalled();
+               req.get = () => 'https://portal.example.test';
+               req.query.tenantId = ['4'];
+               res = response();
+               await googleLinkStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(401);
+               expect(mocks.authenticate).not.toHaveBeenCalled();
+               req.query.tenantId = '5';
+               res = response();
+               await googleLinkStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(401);
+               expect(mocks.authenticate).not.toHaveBeenCalled();
+               req.query.tenantId = '4';
+               mocks.authenticate.mockResolvedValue({ ok: false, reason: 'INVALID' });
+               res = response();
+               await googleLinkStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(401);
+               expect(start).not.toHaveBeenCalled();
+               mocks.authenticate.mockResolvedValue({ ok: true, account: { session_version: 2 } });
+               await googleLinkStart(req, response() as any);
+               expect(mocks.authenticate).toHaveBeenLastCalledWith(21, 'wrong');
+               expect(start).toHaveBeenCalledWith('link', { patientid: 21, sessionVersion: 2 });
+          } finally { start.mockRestore(); }
+     });
+
+     it('returns the Google client ID only when enabled and only queries the authenticated patient', async () => {
+          vi.stubEnv('PATIENT_GOOGLE_ENABLED', 'true');
+          vi.stubEnv('PATIENT_GOOGLE_CLIENT_ID', '123-example.apps.googleusercontent.com');
+          vi.stubEnv('PATIENT_GOOGLE_ORIGINS', 'https://portal.example.test');
+          const linked = vi.spyOn(PatientPortalGoogle.prototype, 'isLinked').mockResolvedValue(true);
+          const req: any = { query: { tenantId: '4', patientid: '999' }, authUser: { patientid: 21, tenantId: 4 } };
+          try {
+               const res = response();
+               await googleStatus(req, res as any);
+               expect(linked).toHaveBeenCalledOnce();
+               expect(linked).toHaveBeenCalledWith(21);
+               expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+                    data: { enabled: true, linked: true, googleClientId: '123-example.apps.googleusercontent.com' },
+               }));
+               vi.stubEnv('PATIENT_GOOGLE_ENABLED', 'false');
+               const disabled = response();
+               await googleStatus(req, disabled as any);
+               expect(disabled.json).toHaveBeenCalledWith(expect.objectContaining({ data: { enabled: false, linked: null } }));
+               expect(linked).toHaveBeenCalledTimes(1);
+               req.query.tenantId = '5';
+               const otherTenant = response();
+               await googleStatus(req, otherTenant as any);
+               expect(otherTenant.status).toHaveBeenCalledWith(400);
+               expect(linked).toHaveBeenCalledTimes(1);
+          } finally { linked.mockRestore(); }
+     });
+
+     it('accepts version zero for link and unlink but rejects missing or invalid session versions', async () => {
+          vi.stubEnv('PATIENT_GOOGLE_ENABLED', 'true');
+          vi.stubEnv('PATIENT_GOOGLE_CLIENT_ID', '123-example.apps.googleusercontent.com');
+          vi.stubEnv('PATIENT_GOOGLE_ORIGINS', 'https://portal.example.test');
+          const start = vi.spyOn(PatientPortalGoogle.prototype, 'start').mockResolvedValue({ challenge: 'challenge', nonce: 'nonce', expiresIn: 300 });
+          const complete = vi.spyOn(PatientPortalGoogle.prototype, 'complete').mockResolvedValue(null);
+          const unlink = vi.spyOn(PatientPortalGoogle.prototype, 'unlink').mockResolvedValue(true);
+          const req: any = { get: () => 'https://portal.example.test', is: () => 'application/json',
+               query: { tenantId: '4' }, authUser: { role: 'patient', patientid: 21, sessionVersion: 0, tenantId: 4 },
+               body: { currentPassword: 'verified', challenge: 'challenge', credential: 'credential' } };
+          try {
+               mocks.sessionValid.mockResolvedValue(true);
+               const next = vi.fn();
+               await requirePatientSession(req, response() as any, next);
+               expect(mocks.sessionValid).toHaveBeenCalledWith(21, 0);
+               expect(next).toHaveBeenCalledOnce();
+               mocks.authenticate.mockResolvedValue({ ok: true, account: { session_version: 0 } });
+               await googleLinkStart(req, response() as any);
+               await googleLinkComplete(req, response() as any);
+               await googleUnlink(req, response() as any);
+               expect(start).toHaveBeenCalledWith('link', { patientid: 21, sessionVersion: 0 });
+               expect(complete).toHaveBeenCalledWith('link', 'challenge', 'credential', '123-example.apps.googleusercontent.com', { patientid: 21, sessionVersion: 0 });
+               expect(unlink).toHaveBeenCalledWith({ patientid: 21, sessionVersion: 0 });
+               for (const version of [null, undefined, '', '0', -1, 0.5]) {
+                    req.authUser.sessionVersion = version;
+                    for (const handler of [googleLinkStart, googleLinkComplete, googleUnlink]) {
+                         const res = response();
+                         await handler(req, res as any);
+                         expect(res.status).toHaveBeenCalledWith(401);
+                    }
+               }
+               expect(start).toHaveBeenCalledOnce();
+               expect(complete).toHaveBeenCalledOnce();
+               expect(unlink).toHaveBeenCalledOnce();
+          } finally { start.mockRestore(); complete.mockRestore(); unlink.mockRestore(); }
+     });
+
+     it('returns the established patient session contract for linked Google login', async () => {
+          vi.stubEnv('PATIENT_GOOGLE_ENABLED', 'true');
+          vi.stubEnv('PATIENT_GOOGLE_CLIENT_ID', '123-example.apps.googleusercontent.com');
+          vi.stubEnv('PATIENT_GOOGLE_ORIGINS', 'https://portal.example.test');
+          vi.mocked(resolvePublicTenant).mockResolvedValue({ tenantId: 4, isActive: true } as any);
+          const complete = vi.spyOn(PatientPortalGoogle.prototype, 'complete').mockResolvedValue({
+               account: { session_version: 2 }, patient: { patientid: 21, firstname: 'Synthetic', lastname: 'Patient' },
+          });
+
+          try {
+               const res = response();
+               await googleLoginComplete({
+                    get: () => 'https://portal.example.test', is: () => 'application/json', ip: '127.0.0.1',
+                    body: { facility: 'PLS123', challenge: 'synthetic', credential: 'synthetic' },
+               } as any, res as any);
+               const result = res.send.mock.calls[0][0];
+               expect(result).toMatchObject({ status: 'success', statusCode: 200, tenantId: 4, user: { patientid: 21, role: 'patient', tenantId: 4 } });
+               expect(result.token).toBe(result.accessToken);
+               expect(jwt.verify(result.accessToken, SECRET)).toMatchObject({ role: 'patient', tid: 4, patientid: 21, sv: 2, clientType: 'patient-portal' });
+          } finally { complete.mockRestore(); }
+     });
+
+     it('returns the Google client ID only after origin, facility, license and portal checks', async () => {
+          vi.stubEnv('PATIENT_GOOGLE_ENABLED', 'true');
+          vi.stubEnv('PATIENT_GOOGLE_CLIENT_ID', '123-example.apps.googleusercontent.com');
+          vi.stubEnv('PATIENT_GOOGLE_ORIGINS', 'https://portal.example.test');
+          const start = vi.spyOn(PatientPortalGoogle.prototype, 'start').mockResolvedValue({ challenge: 'challenge', nonce: 'nonce', expiresIn: 300 });
+          const license = vi.spyOn(licenseEnforcement, 'requireOperationalLicense');
+          const req: any = { get: () => 'https://evil.example.test', is: () => 'application/json', body: { facility: 'PLS123' } };
+          try {
+               vi.mocked(resolvePublicTenant).mockResolvedValue({ tenantId: 4, isActive: true } as any);
+               let res = response();
+               await googleLoginStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(403);
+               expect(start).not.toHaveBeenCalled();
+               req.get = () => 'https://portal.example.test';
+               vi.stubEnv('PATIENT_GOOGLE_ENABLED', 'false');
+               res = response();
+               await googleLoginStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(503);
+               expect(start).not.toHaveBeenCalled();
+               vi.stubEnv('PATIENT_GOOGLE_ENABLED', 'true');
+               vi.mocked(resolvePublicTenant).mockResolvedValueOnce(null);
+               res = response();
+               await googleLoginStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(401);
+               expect(start).not.toHaveBeenCalled();
+               vi.stubEnv('PLS_LICENSE_MODE', 'signed');
+               license.mockRejectedValueOnce(new PatientPortalError('License unavailable', 403, 'LICENSE_DENIED'));
+               res = response();
+               await googleLoginStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(403);
+               expect(start).not.toHaveBeenCalled();
+               vi.stubEnv('PLS_LICENSE_MODE', 'legacy');
+               start.mockRejectedValueOnce(new PatientPortalError('Portal disabled', 403, 'PORTAL_DISABLED'));
+               res = response();
+               await googleLoginStart(req, res as any);
+               expect(res.status).toHaveBeenCalledWith(403);
+               expect(res.json).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.anything() }));
+               res = response();
+               await googleLoginStart(req, res as any);
+               expect(start).toHaveBeenLastCalledWith('login');
+               expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: {
+                    challenge: 'challenge', nonce: 'nonce', expiresIn: 300, googleClientId: '123-example.apps.googleusercontent.com',
+               } }));
+          } finally { start.mockRestore(); license.mockRestore(); }
+     });
+
      it('returns the patient cooldown duration and Retry-After without a session token', async () => {
           mocks.authenticate.mockResolvedValue({ ok: false, reason: 'LOCKED', retryAfter: 300 });
           const res = response();
@@ -433,10 +608,24 @@ describe('patient portal authentication boundaries', () => {
           const routes = (patientPortalRouter as any).stack.filter((layer: any) => layer.route).map((layer: any) => layer.route);
           expect(routes.length).toBeGreaterThan(15);
           for (const route of routes) {
-               const guard = route.stack[0].handle;
+               const googleMutation = route.path.includes('/google/');
+               const guard = route.stack[googleMutation ? 2 : 0].handle;
                if (route.path.includes('/admin/')) expect(guard.name).not.toBe('requirePatientSession');
                else expect(guard).toBe(requirePatientSession);
-               expect(route.stack.length).toBe(2);
+               expect(route.stack.length).toBe(googleMutation ? 5 : 2);
           }
+     });
+
+     it('uses the Google ceilings without changing the existing public availability limiter', () => {
+          const route = (path: string) => (publicPatientPortalRouter as any).stack.find((layer: any) => layer.route?.path === path).route;
+          const availability = route('/api/v1/patient-portal/public/availability');
+          const start = route('/api/v1/patient-portal/public/google/start');
+          const complete = route('/api/v1/patient-portal/public/google/complete');
+          expect(availability.stack).toHaveLength(2);
+          expect(start.stack).toHaveLength(3);
+          expect(complete.stack).toHaveLength(3);
+          expect(start.stack[0].handle).not.toBe(availability.stack[0].handle);
+          expect(start.stack[0].handle).toBe(complete.stack[0].handle);
+          expect(start.stack[1].handle).toBe(complete.stack[1].handle);
      });
 });

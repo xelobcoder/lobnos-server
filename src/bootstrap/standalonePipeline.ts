@@ -6,6 +6,7 @@ import { safeDatabaseIdentifier } from '../models/Tenancy/FacilitySchema';
 
 /** Reviewed up migrations only; never replay legacy base migrations or transaction/demo seeds. */
 export const LOCAL_MIGRATIONS = [
+     '20261204_research_explorer',
      '20261114_report_builder',
      '20261114_result_safety',
      '20261114_patient_duplicate_candidates',
@@ -41,6 +42,7 @@ export const LOCAL_MIGRATIONS = [
      '20261019_patient_portal',
      '20261020_patient_billing_requests',
      '20261021_patient_portal_engagement',
+     '20261208_patient_portal_google',
      '20261022_organization_credit_invoices',
      '20261023_appointment_workflow',
      '20261023_supplier_payment_funding',

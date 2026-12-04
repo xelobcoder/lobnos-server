@@ -2,6 +2,48 @@
 
 **High Performance Laboratory Information Management System**
 
+## Research Data Explorer
+
+The laboratory workspace at `/operations/laboratory/research` searches one
+investigation at a time using its order-date range and optional gender and
+age filters. Tests in ultrasound and sonography departments are excluded from
+discovery and queries; field plans do not determine test eligibility.
+Age is calculated at the order date when a valid date of birth is
+available. Otherwise, when the date of birth is absent, recorded patient age
+and its unit are used; recorded age may not reflect the age at the test date.
+Age filters use 12 months or approximately 365 days per year for recorded ages.
+Results use the current branch and dynamic parameter IDs; repeated orders are separate rows.
+The response includes the total matching orders and a cursor for the next page.
+
+The explorer reads and decrypts current saved `test_results`, including results
+that have not been validated or released. They are not historical report
+snapshots and may change; they should not be treated as verified clinical reports.
+Patient, billing and ordered-test identities must match before a result is shown.
+A saved result containing a parameter no longer present in the investigation
+configuration causes the query to fail rather than assign it to another column.
+Changes between pages can affect subsequent pages; a multi-page query is not a
+single point-in-time extract. Queries fail closed if an investigation has more
+than 512 parameters or saved values exceed 4 MiB per batch.
+Numeric result cells are compared with the applicable current configured
+reference interval, not a historical snapshot. Inclusive limits are green;
+values outside them are red. Text, missing or invalid limits, and demographic
+ranges that cannot be reliably selected remain uncolored. Demographic age
+selection requires a valid birth date at the order date; recorded ages are not
+used to select an age-dependent range. These indicators are for research and
+must not replace interpretation of a released clinical report.
+
+Administrators, managers and heads of laboratory with an assigned branch can
+query. The table uses pseudonyms by default; only administrators can choose to
+show patient IDs, without entering a purpose. Pseudonyms remain linkable within a
+tenant and the API response contains the accession number, so the output is
+sensitive, not anonymous. Rotating
+`ACCESS_TOKEN_SECRET` changes pseudonyms and invalidates outstanding cursors.
+Successful queries and failed attempts are recorded in `pls_research_audit`;
+failed attempts do not record request filters. Tenant startup creates the
+research metadata tables. The export table is reserved for the unfinished
+export job lifecycle; Excel exports are not yet available. Rebuild and restart
+the backend before use.
+
 ## Pharmacy medication collection queue
 
 `GET /api/v1/pharmacy/counter/invoices/uncollected` returns branch-scoped

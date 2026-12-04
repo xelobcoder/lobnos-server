@@ -86,6 +86,7 @@
           "dotenv": "^16.0.3",
           "exceljs": "^4.4.0",
           "express": "^4.19.2",
+          "google-auth-library": "^10.9.1",
           "install": "^0.13.0",
           "ioredis": "^6.0.0",
           "jsonwebtoken": "^9.0.2",

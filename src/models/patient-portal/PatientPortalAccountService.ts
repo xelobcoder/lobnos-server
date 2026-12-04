@@ -13,6 +13,7 @@ import { bootstrapPatientPortal } from './PatientPortalBootstrapper';
 import { PatientPortalSettingsService } from './PatientPortalSettings';
 import { InvitationChannel, InvitationDelivery, PortalInvitationDelivery, patientInvitationAvailability } from './PortalInvitationDelivery';
 import { recordPortalAudit } from './PatientPortalAudit';
+import { revokePatientGoogle } from './revokePatientGoogle';
 
 export const MAX_FAILED_LOGINS = 5;
 export const LOCKOUT_MINUTES = 15;
@@ -165,6 +166,7 @@ export class PatientPortalAccountService {
                     failed_attempts: 0, activated_at: now, updated_at: now,
                });
           }
+          await revokePatientGoogle(trx, patientid);
           await clearLoginAttempts(trx, 'patient', patientid);
           return loginUsername;
      }
@@ -503,6 +505,7 @@ export class PatientPortalAccountService {
                await trx('patient_portal_accounts').where({ patientid: patient.patientid }).update({
                     failed_attempts: 0, locked_until: null, session_version: Number(account.session_version || 1) + 1, updated_at: now,
                });
+               await revokePatientGoogle(trx, Number(patient.patientid));
                await clearLoginAttempts(trx, 'patient', Number(patient.patientid));
                return { patientid: Number(patient.patientid), loginUsername: await formatTenantLoginUsername(this.tenantId, 'patient', Number(patient.patientid)) };
           });
@@ -573,6 +576,7 @@ export class PatientPortalAccountService {
                await trx('patients_credentials').where({ patientid }).update({ password: hash, updated: 'true', updated_on: new Date() });
                await trx('patient_portal_accounts').where({ patientid })
                     .update({ session_version: trx.raw('session_version + 1'), updated_at: new Date() });
+               await revokePatientGoogle(trx, patientid);
           });
      }
 

@@ -19,6 +19,9 @@ import { PatientPortalNotifier } from '../../models/patient-portal/PatientPortal
 import { BILLING_REQUEST_ROLES, createBillingRequestsRouter } from './billingRequests';
 import { patientPortalTrendsRouter } from './trends';
 import { PatientPortalSampleService } from '../../models/patient-portal/PatientPortalSampleService';
+import { googleConfig, PatientPortalGoogle, requireGoogleOrigin } from '../../models/patient-portal/PatientPortalGoogle';
+import User from '../../LobnosAuth/user';
+import { createGoogleRateLimits } from './googleRateLimit';
 
 const BASE = '/api/v1/patient-portal';
 const GENERIC_REGISTRATION = 'If your details match our records, a verification code has been sent to your registered email address.';
@@ -48,6 +51,7 @@ const patientOf = (req: Request) => Number((req as any).authUser?.patientid);
 // ---- Public (unauthenticated) endpoints -------------------------------------------------------
 
 const publicLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 10 });
+const googleLimits = createGoogleRateLimits();
 
 /** Resolves the facility from a public identifier and confirms it is licensed before any lookup. */
 async function publicTenant(identifier: string): Promise<number | null> {
@@ -69,11 +73,14 @@ const invitationTenant = async (token: unknown) => {
 export const portalAvailability = async (req: Request, res: Response) => {
      try {
           const tenantId = await publicTenant(String(req.body?.facility || ''));
-          if (!tenantId) return ok(res, { portalEnabled: false, selfRegistration: false });
+          if (!tenantId) return ok(res, { portalEnabled: false, selfRegistration: false, googleEnabled: false });
           const settings = await new PatientPortalSettingsService(tenantId).get();
+          const google = settings.portal_enabled ? googleConfig() : null;
           return ok(res, {
                portalEnabled: settings.portal_enabled,
                selfRegistration: settings.portal_enabled && settings.self_registration_enabled,
+               googleEnabled: !!google,
+               ...(google ? { googleClientId: google.clientId } : {}),
           });
      } catch (error) {
           return fail(res, error);
@@ -166,6 +173,122 @@ export const completePasswordReset = async (req: Request, res: Response) => {
      }
 };
 
+// Google credentials are submitted in JSON bodies, never URLs, redirects or cookies.
+const googleRequest = (req: Request) => {
+     const config = requireGoogleOrigin(req.get('Origin'));
+     if (!req.is('application/json')) throw new PatientPortalError('JSON is required.', 415, 'JSON_REQUIRED');
+     return config;
+};
+const googleFail = (res: Response, error: unknown) => {
+     if (error instanceof PatientPortalError) return fail(res, error);
+     logger.error('[PatientPortalGoogle] Request failed');
+     return res.status(503).json({ status: 'error', statusCode: 503, code: 'GOOGLE_UNAVAILABLE', message: 'Google sign-in is temporarily unavailable.' });
+};
+const googleTenant = async (facility: unknown) => {
+     const tenantId = typeof facility === 'string' ? await publicTenant(facility) : null;
+     if (!tenantId) throw new PatientPortalError('Google sign-in is unavailable for this facility.', 401, 'GOOGLE_INVALID');
+     return tenantId;
+};
+const linkSession = (req: Request) => ({
+     patientid: patientOf(req),
+     sessionVersion: typeof (req as any).authUser?.sessionVersion === 'number' ? (req as any).authUser.sessionVersion : NaN,
+});
+const validSessionVersion = (version: number) => Number.isSafeInteger(version) && version >= 0;
+const validGoogleTenant = (req: Request) => {
+     const value = req.query.tenantId;
+     return typeof value === 'string' && /^[1-9]\d*$/.test(value) && !!positiveInt(value) &&
+          Number(value) === Number((req as any).authUser?.tenantId);
+};
+
+export const googleLoginStart = async (req: Request, res: Response) => {
+     try {
+          const config = googleRequest(req);
+          const tenantId = await googleTenant(req.body?.facility);
+          const challenge = await new PatientPortalGoogle(tenantId).start('login');
+          return ok(res, { ...challenge, googleClientId: config.clientId });
+     } catch (error) { return googleFail(res, error); }
+};
+
+export const googleLoginComplete = async (req: Request, res: Response) => {
+     try {
+          const config = googleRequest(req);
+          const tenantId = await googleTenant(req.body?.facility);
+          const result = await new PatientPortalGoogle(tenantId).complete('login', req.body?.challenge, req.body?.credential, config.clientId);
+          if (!result) throw new PatientPortalError('Google sign-in failed.', 401, 'GOOGLE_INVALID');
+          const { patient, account } = result;
+          const user = {
+               role: 'patient', employeeid: patient.patientid, patientid: patient.patientid,
+               username: `${patient.firstname || ''} ${patient.lastname || ''}`.trim() || `P${patient.patientid}`,
+               email: patient.email, fullpatientid: patient.fullpatientid,
+          };
+          const token = await new User().tokenizeData({
+               ...user, tid: effectiveTenantId(tenantId), sv: Number(account.session_version), clientType: 'patient-portal',
+          }, '12h');
+          await recordPortalAudit(tenantId, { patientid: patient.patientid, actorType: 'patient', actorId: patient.patientid, action: 'login.google.success', ipAddress: req.ip });
+          return res.send({ message: 'Patient authenticated', statusCode: 200, status: 'success', accessToken: token, token,
+               user: { ...user, tenantId: effectiveTenantId(tenantId) }, tenantId: effectiveTenantId(tenantId) });
+     } catch (error) { return googleFail(res, error); }
+};
+
+const verifyGooglePatient = async (req: Request) => {
+     const tenantId = tenantOf(req);
+     if (!validGoogleTenant(req) || !validSessionVersion(linkSession(req).sessionVersion)) throw new PatientPortalError('Invalid session.', 401, 'SESSION_EXPIRED');
+     const password = req.body?.currentPassword;
+     if (typeof password !== 'string' || !password || password.length > 1024) throw new PatientPortalError('Current password is required.', 400, 'PASSWORD_REQUIRED');
+     const verified = await new PatientPortalAccountService(tenantId).authenticate(patientOf(req), password);
+     if (!verified.ok) {
+          if (verified.reason === 'LOCKED') throw new PatientPortalError('Sign-in is temporarily unavailable. Please try again later.', 429, 'LOGIN_COOLDOWN');
+          throw new PatientPortalError('Patient verification failed.', 401, 'VERIFICATION_INVALID');
+     }
+     if (Number(verified.account.session_version) !== linkSession(req).sessionVersion) throw new PatientPortalError('Session expired. Please sign in again.', 401, 'SESSION_EXPIRED');
+};
+
+export const googleLinkStart = async (req: Request, res: Response) => {
+     try {
+          googleRequest(req);
+          await verifyGooglePatient(req);
+          return ok(res, await new PatientPortalGoogle(tenantOf(req)).start('link', linkSession(req)));
+     } catch (error) {
+          if (validGoogleTenant(req) && positiveInt(patientOf(req))) await audit(req, 'google.link.verification_failed', 'account');
+          return googleFail(res, error);
+     }
+};
+
+export const googleLinkComplete = async (req: Request, res: Response) => {
+     try {
+          const config = googleRequest(req);
+          if (!validGoogleTenant(req) || !validSessionVersion(linkSession(req).sessionVersion)) throw new PatientPortalError('Invalid session.', 401, 'SESSION_EXPIRED');
+          await new PatientPortalGoogle(tenantOf(req)).complete('link', req.body?.challenge, req.body?.credential, config.clientId, linkSession(req));
+          await audit(req, 'google.linked', 'account');
+          return ok(res, { linked: true });
+     } catch (error) {
+          if (validGoogleTenant(req) && positiveInt(patientOf(req))) await audit(req, 'google.link.failed', 'account');
+          return googleFail(res, error);
+     }
+};
+
+export const googleUnlink = async (req: Request, res: Response) => {
+     try {
+          googleRequest(req);
+          await verifyGooglePatient(req);
+          const removed = await new PatientPortalGoogle(tenantOf(req)).unlink(linkSession(req));
+          if (removed) await audit(req, 'google.unlinked', 'account');
+          return ok(res, { linked: false, signInAgain: removed });
+     } catch (error) {
+          if (validGoogleTenant(req) && positiveInt(patientOf(req))) await audit(req, 'google.unlink.failed', 'account');
+          return googleFail(res, error);
+     }
+};
+
+export const googleStatus = async (req: Request, res: Response) => {
+     try {
+          if (!validGoogleTenant(req)) throw new PatientPortalError('Invalid tenant.', 400, 'INVALID_TENANT');
+          const google = googleConfig();
+          if (!google) return ok(res, { enabled: false, linked: null });
+          return ok(res, { enabled: true, linked: await new PatientPortalGoogle(tenantOf(req)).isLinked(patientOf(req)), googleClientId: google.clientId });
+     } catch (error) { return googleFail(res, error); }
+};
+
 /** Mounted before tenant validation: these routes derive the facility from a public identifier or invitation. */
 export const publicPatientPortalRouter = Router();
 publicPatientPortalRouter.post(`${BASE}/public/availability`, publicLimiter, portalAvailability);
@@ -175,6 +298,8 @@ publicPatientPortalRouter.post(`${BASE}/public/register/start`, publicLimiter, s
 publicPatientPortalRouter.post(`${BASE}/public/register/complete`, publicLimiter, completeRegistration);
 publicPatientPortalRouter.post(`${BASE}/public/password/start`, publicLimiter, startPasswordReset);
 publicPatientPortalRouter.post(`${BASE}/public/password/complete`, publicLimiter, completePasswordReset);
+publicPatientPortalRouter.post(`${BASE}/public/google/start`, googleLimits.source, googleLimits.global, googleLoginStart);
+publicPatientPortalRouter.post(`${BASE}/public/google/complete`, googleLimits.source, googleLimits.global, googleLoginComplete);
 
 // ---- Patient endpoints -------------------------------------------------------------------------
 
@@ -558,6 +683,10 @@ patientPortalRouter.post(`${BASE}/admin/results/:ascensionid/release`, requireSt
 patientPortalRouter.post(`${BASE}/admin/results/:ascensionid/withdraw`, requireStaff(RELEASE_ROLES), setResultRelease('withdrawn'));
 
 patientPortalRouter.get(`${BASE}/me`, requirePatientSession, getMe);
+patientPortalRouter.get(`${BASE}/google`, requirePatientSession, googleStatus);
+patientPortalRouter.post(`${BASE}/google/link/start`, googleLimits.source, googleLimits.global, requirePatientSession, googleLimits.patient, googleLinkStart);
+patientPortalRouter.post(`${BASE}/google/link/complete`, googleLimits.source, googleLimits.global, requirePatientSession, googleLimits.patient, googleLinkComplete);
+patientPortalRouter.post(`${BASE}/google/unlink`, googleLimits.source, googleLimits.global, requirePatientSession, googleLimits.patient, googleUnlink);
 patientPortalRouter.get(`${BASE}/dashboard`, requirePatientSession, getDashboard);
 patientPortalRouter.get(`${BASE}/samples`, requirePatientSession, getSamples);
 patientPortalRouter.get(`${BASE}/samples/:id`, requirePatientSession, getSampleHistory);

@@ -9,7 +9,7 @@ interface Bucket {
  * Small fixed-window limiter for unauthenticated portal endpoints. State is per process, which is
  * sufficient for the single-node PLS deployments; it bounds brute-force attempts on codes and tokens.
  */
-export function createRateLimiter(options: { windowMs: number; max: number; key?: (req: Request) => string }) {
+export function createRateLimiter(options: { windowMs: number; max: number; key?: (req: Request) => string; pathKey?: (req: Request) => string }) {
      const buckets = new Map<string, Bucket>();
      let lastSweep = Date.now();
 
@@ -19,7 +19,7 @@ export function createRateLimiter(options: { windowMs: number; max: number; key?
                for (const [key, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(key);
                lastSweep = now;
           }
-          const key = `${req.path}|${options.key ? options.key(req) : req.ip || req.socket?.remoteAddress || "unknown"}`;
+          const key = `${options.pathKey ? options.pathKey(req) : req.path}|${options.key ? options.key(req) : req.ip || req.socket?.remoteAddress || "unknown"}`;
           const bucket = buckets.get(key);
           if (!bucket || bucket.resetAt <= now) {
                buckets.set(key, { count: 1, resetAt: now + options.windowMs });
