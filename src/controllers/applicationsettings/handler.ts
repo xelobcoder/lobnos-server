@@ -13,7 +13,7 @@ import { ApplicationBillSettings, ApplicationSettingsData, EmailPreference } fro
 import { isBillingLayout } from '../../models/application/appsettings/billingLayout';
 import { CustomerBillingInit } from "../../models/billing/multi/initCustomerBilling";
 import { EntityType } from "../../models/billing/multi/billing_shared_types";
-import { SubmitCustomerBilling } from "../../models/billing/billing-new-client-multi";
+import { SubmitCustomerBilling, DuplicateBillingServiceError } from "../../models/billing/billing-new-client-multi";
 import { CustomerBillingCheckout } from "../../models/billing/multi/customerBillingCheckout";
 import moment from "moment";
 import { getAuthUser } from '../../middleware/authority';
@@ -615,6 +615,7 @@ export const submitBillingHandler = async (req: Request, res: Response) => {
 		res.send(result)
 	} catch (err) {
 		console.log(err)
+		if (err instanceof DuplicateBillingServiceError) return responseError(res, err, 409);
 		responseError(res, err);
 	}
 };

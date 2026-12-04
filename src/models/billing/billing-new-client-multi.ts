@@ -29,6 +29,14 @@ import { normalizeReferringHistory } from './ReferringHistory';
 
 
 
+export class DuplicateBillingServiceError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "DuplicateBillingServiceError";
+        Object.setPrototypeOf(this, DuplicateBillingServiceError.prototype);
+    }
+}
+
 export class SubmitCustomerBilling {
 
     static getPaidAmountAndStatus(item: { paidamount?: any, paymentstatus?: string, totalpayable?: number }): { paidamount: number, paymentstatus: string, outstanding: number } {
@@ -325,6 +333,18 @@ export class SubmitCustomerBilling {
                 const taxValue = updatedBillingData.taxValue || 0;
                 const taxList = updatedBillingData.taxList || null;
                 const taxIncluded = updatedBillingData.taxIncluded || false;
+
+                if (hasRelatedBilling) {
+                    const cartIds = [...new Set((updatedBillingData.cart || []).map((c: any) => Number(c.testid)).filter(Boolean))];
+                    if (cartIds.length) {
+                        const existing = await trx("dboservices").where({ billingid: billingID }).whereIn("trackId", cartIds as number[]).select("trackId");
+                        if (existing.length) {
+                            const names = await trx("test_panels").whereIn("id", existing.map((r: any) => r.trackId)).select("name").catch(() => []);
+                            const label = names.length ? names.map((n: any) => n.name).join(", ") : existing.map((r: any) => r.trackId).join(", ");
+                            throw new DuplicateBillingServiceError(`The following test(s) have already been requested for this transaction and cannot be added again: ${label}.`);
+                        }
+                    }
+                }
 
                 const processTestCart = await SubmitCustomerBilling.processTestCartWithoutRecalculation(
                     updatedBillingData,
@@ -698,6 +718,7 @@ export class SubmitCustomerBilling {
             return { status: true, message: "Order submitted successfully", billingid: billingID, ...(cashierCode ? {cashierCode} : {}) };
         } catch (error: any) {
             logger.error('Failed to submit billing', { error: error.message });
+            if (error instanceof DuplicateBillingServiceError) throw error;
             throw new Error(`Failed to submit billing`);
         }
     }
@@ -891,8 +912,17 @@ export class SubmitCustomerBilling {
             registrationType = "nhis";
         }
 
+        // dboservices has a unique (billingid, trackId) key; drop repeated tests in the cart
+        const seenTestIds = new Set<string>();
+        const uniqueCart = (billingData.cart || []).filter((item: BillingTestItem) => {
+            const key = String(item.testid);
+            if (seenTestIds.has(key)) return false;
+            seenTestIds.add(key);
+            return true;
+        });
+
         const result = await Promise.all(
-            billingData.cart.map(async (item: BillingTestItem) => {
+            uniqueCart.map(async (item: BillingTestItem) => {
                 const { paidamount, paymentstatus, outstanding } = SubmitCustomerBilling.getPaidAmountAndStatus(item);
 
 
