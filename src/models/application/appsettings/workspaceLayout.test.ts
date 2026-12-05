@@ -35,6 +35,7 @@ describe('workspace layout settings', () => {
           expect(mocks.query).toHaveBeenCalledWith(42, 'SELECT * FROM applicationsettings WHERE keyid = 1');
           if (!result) throw new Error('Expected application settings to be returned');
           expect(result.workspaceLayout).toBe(isWorkspaceLayout(value) ? value : 'classic');
+          expect(result.analyticsFinancialDataMode).toBe('locked_only');
           expect(result.services).toEqual({ enabled: true });
      });
      it('reports an initialization failure rather than returning empty settings', async () => {
@@ -185,4 +186,30 @@ describe('workspace layout settings', () => {
           const t=tenant({keyid:1,labCheckoutMode:'separate_cashier'});mocks.connection.mockResolvedValue(t.db);await new ApplicationSettings().updateApplicationSettings(42,{} as any);expect(t.builder.update).toHaveBeenCalledWith(expect.objectContaining({labCheckoutMode:'separate_cashier'}));
      });
      it('rejects an unknown lab workflow before opening a connection',async()=>{await expect(new ApplicationSettings().updateApplicationSettings(42,{labCheckoutMode:'invalid'} as any)).rejects.toThrow('Invalid laboratory checkout mode');expect(mocks.connection).not.toHaveBeenCalled()});
+
+     it.each(['locked_only', 'all_records'] as const)('saves and exposes analytics financial data mode %s', async mode => {
+          const t = tenant({ keyid: 1, analyticsFinancialDataMode: 'locked_only' });
+          mocks.connection.mockResolvedValue(t.db);
+          await new ApplicationSettings().updateApplicationSettings(42, { analyticsFinancialDataMode: mode } as any);
+          expect(t.builder.update).toHaveBeenCalledWith(expect.objectContaining({ analyticsFinancialDataMode: mode }));
+
+          mocks.query.mockResolvedValue([{
+               keyid: 1, country_code: 'GH', analyticsFinancialDataMode: mode,
+               billingsettings: '{"hasNightAdjustment":false}',
+          }]);
+          expect((await new ApplicationSettings().getAllAppSettings(42))?.analyticsFinancialDataMode).toBe(mode);
+     });
+
+     it('preserves the analytics financial data mode when older settings clients omit it', async () => {
+          const t = tenant({ keyid: 1, analyticsFinancialDataMode: 'all_records' });
+          mocks.connection.mockResolvedValue(t.db);
+          await new ApplicationSettings().updateApplicationSettings(42, {} as any);
+          expect(t.builder.update).toHaveBeenCalledWith(expect.objectContaining({ analyticsFinancialDataMode: 'all_records' }));
+     });
+
+     it('rejects unsupported analytics financial data modes before opening a connection', async () => {
+          await expect(new ApplicationSettings().updateApplicationSettings(42, { analyticsFinancialDataMode: 'unlocked_only' } as any))
+               .rejects.toThrow('Invalid analytics financial data mode');
+          expect(mocks.connection).not.toHaveBeenCalled();
+     });
 });

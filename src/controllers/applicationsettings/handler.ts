@@ -11,6 +11,7 @@ import ApplicationSettings, { ApplicationSettingsGeographyError } from "./../../
 import { responseError, customError } from "../../hooks/helper";
 import { ApplicationBillSettings, ApplicationSettingsData, EmailPreference } from "../../models/application/appsettings/Type";
 import { isBillingLayout } from '../../models/application/appsettings/billingLayout';
+import { isAnalyticsFinancialDataMode } from '../../models/application/appsettings/analyticsFinancialDataMode';
 import { CustomerBillingInit } from "../../models/billing/multi/initCustomerBilling";
 import { EntityType } from "../../models/billing/multi/billing_shared_types";
 import { SubmitCustomerBilling, DuplicateBillingServiceError } from "../../models/billing/billing-new-client-multi";
@@ -71,6 +72,9 @@ export const updateApplicationSettings = async (request: Request<{}, {}, Applica
 	try {
 		if (request.body.billingLayout !== undefined && !isBillingLayout(request.body.billingLayout)) {
 			return response.status(400).send({ message: 'Invalid billing layout', statusCode: 400, status: 'error' });
+		}
+		if (request.body.analyticsFinancialDataMode !== undefined && !isAnalyticsFinancialDataMode(request.body.analyticsFinancialDataMode)) {
+			return response.status(400).send({ message: 'Invalid analytics financial data mode', statusCode: 400, status: 'error' });
 		}
 		const tenantId = parseInt(request.query.tenantId.toString())
 		const is_updated = await appsettings.updateApplicationSettings(tenantId, request.body);

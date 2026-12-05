@@ -1,7 +1,7 @@
 import KnexConnection from '../../../database/KnexConnections';
 import { Request, Response } from "express";
 import { TiifuWorkingClass } from "../../../database/TiifuWorkingClass";
-import { UtilityFinancial, scopeClosedFinancialQuery, financialTrendQuery } from "../../../models/billing/sales/AnalyticsBilling";
+import { UtilityFinancial, scopeAnalyticsFinancialQuery, financialTrendQuery } from "../../../models/billing/sales/AnalyticsBilling";
 import { OutsourcingAnalytics, OutsourcingAnalyticsWithDate } from "../../../models/billing/outsourcingAnalqueries";
 import { getDailyAnalyticsDashboard } from "./Extensive/extensive-daily-sales-breakdown";
 import { promisifyQuery } from '../../../hooks/helper';
@@ -55,37 +55,37 @@ async function loadFinancialTrend(tenantId: number, branchid: number | null, sta
      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw new Error('Invalid report dates');
      const db = await KnexConnection(tenantId);
      const organizationPayments = await db.schema.hasTable('org_invoice_payment_allocations') && await db.schema.hasTable('org_invoice_payments');
-     const rows = await promisifyQuery(tenantId, await scopeClosedFinancialQuery(tenantId, financialTrendQuery(period, organizationPayments), branchid), [from, to, from, to, from, to]);
+     const rows = await promisifyQuery(tenantId, await scopeAnalyticsFinancialQuery(tenantId, financialTrendQuery(period, organizationPayments), branchid), [from, to, from, to, from, to]);
      if (period === 'monthly') for (const row of rows) row.month = new Date(row.month + '-01T00:00:00Z').toLocaleString('en', {month: 'long', timeZone: 'UTC'});
      return rows;
 }
 
 const analyticsFunctions: { [key: string]: Function } = {
 	totalSalesByBranch: async (tenantId: number, branchid: number, startdate: string | null, enddate: string | null, year?: number, outsourceId?: number) => {
-		return await promisifyQuery(tenantId, await scopeClosedFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByBranch'], branchid), [startdate, enddate, startdate, enddate, startdate, enddate]);
+		return await promisifyQuery(tenantId, await scopeAnalyticsFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByBranch'], branchid), [startdate, enddate, startdate, enddate, startdate, enddate]);
 	},
 
 	totalSalesByClinician: async (tenantId: number, branchid: number, startdate: string | null, enddate: string | null, year?: number, outsourceId?: number) => {
-		return await promisifyQuery(tenantId, await scopeClosedFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByClinician'], branchid), [startdate, enddate]);
+		return await promisifyQuery(tenantId, await scopeAnalyticsFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByClinician'], branchid), [startdate, enddate]);
 	},
 
 	clinicianServiceDetails: async (tenantId: number, branchid: number, startdate: string | null, enddate: string | null, clinicianId: number) => {
-		return await promisifyQuery(tenantId, await scopeClosedFinancialQuery(tenantId, BillingAnalyticsWithDate['clinicianServiceDetails'], branchid), [startdate, enddate, clinicianId]);
+		return await promisifyQuery(tenantId, await scopeAnalyticsFinancialQuery(tenantId, BillingAnalyticsWithDate['clinicianServiceDetails'], branchid), [startdate, enddate, clinicianId]);
 	},
 
 	totalSalesByOrganization: async (tenantId: number, branchid: number, startdate: string | null, enddate: string | null, year?: number, outsourceId?: number) => {
-		return await promisifyQuery(tenantId, await scopeClosedFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByOrganization'], branchid), [startdate, enddate]);
+		return await promisifyQuery(tenantId, await scopeAnalyticsFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByOrganization'], branchid), [startdate, enddate]);
 	},
 
 	totalSalesByOutsourcedStatus: (tenantId: number, branchid: number, startdate: string | null, enddate: string | null, year?: number, outsourceId?: number) =>
 		UtilityFinancial(tenantId, 'totalSalesByOutsourcedStatus', branchid, startdate, enddate),
 
 	totalSalesByBranchAndCategory: async (tenantId: number, branchid: number, startdate: string | null, enddate: string | null, year?: number, outsourceId?: number) => {
-		return await promisifyQuery(tenantId, await scopeClosedFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByBranchAndCategory'], branchid), [startdate, enddate]);
+		return await promisifyQuery(tenantId, await scopeAnalyticsFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByBranchAndCategory'], branchid), [startdate, enddate]);
 	},
 
 	totalSalesByEmployee: async (tenantId: number, branchid: number, startdate: string | null, enddate: string | null, year?: number, outsourceId?: number) => {
-		return await promisifyQuery(tenantId, await scopeClosedFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByEmployee'], branchid), [startdate, enddate]);
+		return await promisifyQuery(tenantId, await scopeAnalyticsFinancialQuery(tenantId, BillingAnalyticsWithDate['totalSalesByEmployee'], branchid), [startdate, enddate]);
 	},
 
 	monthlySalesTrend: (tenantId: number, branchid: number, startdate: string | null, enddate: string | null, year?: number) => loadFinancialTrend(tenantId, branchid, startdate, enddate, 'monthly', year),

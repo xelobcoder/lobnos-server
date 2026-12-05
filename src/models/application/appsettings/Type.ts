@@ -1,5 +1,6 @@
 import { WorkspaceLayout } from './workspaceLayout';
 import { BillingLayout } from './billingLayout';
+import { AnalyticsFinancialDataMode } from './analyticsFinancialDataMode';
 
 type numberBoolean = 0 | 1;
 
@@ -47,6 +48,7 @@ export type ApplicationSettingsData = {
      secondaryColor?: string | null;
      workspaceLayout?: WorkspaceLayout;
      billingLayout?: BillingLayout;
+     analyticsFinancialDataMode?: AnalyticsFinancialDataMode;
       labCheckoutMode?: 'direct' | 'separate_cashier';
      DeactivateBilling24hrs: number;
      allowManagerToRefund: numberBoolean;

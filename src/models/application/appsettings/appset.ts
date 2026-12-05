@@ -23,6 +23,7 @@ import {isLabCheckoutMode} from '../../billing/LabCashierWorkflow';
 import { up as migrateBillingLayout } from '../../../cron/command-line-tool-database/migrations/20261025_billing_layout';
 import { bootstrapApplicationSettings } from './ApplicationSettingsBootstrapper';
 import { DEFAULT_BILLING_SETTINGS, parseBillingSettings } from './billingSettingsDefaults';
+import { DEFAULT_ANALYTICS_FINANCIAL_DATA_MODE, isAnalyticsFinancialDataMode } from './analyticsFinancialDataMode';
 import { ensureGeographyColumns } from '../../geography/FacilityLocation';
 import { GeographyService } from '../../geography/GeographyService';
 import { DEFAULT_COUNTRY_ISO } from '../../geography/WestAfricaGeographyData';
@@ -60,6 +61,9 @@ export default class ApplicationSettings {
 			}
 			record.workspaceLayout = isWorkspaceLayout(record.workspaceLayout) ? record.workspaceLayout : 'classic';
 			record.billingLayout = isBillingLayout(record.billingLayout) ? record.billingLayout : 'multi-compact';
+			record.analyticsFinancialDataMode = isAnalyticsFinancialDataMode(record.analyticsFinancialDataMode)
+				? record.analyticsFinancialDataMode
+				: DEFAULT_ANALYTICS_FINANCIAL_DATA_MODE;
 			record.labCheckoutMode = isLabCheckoutMode(record.labCheckoutMode) ? record.labCheckoutMode : 'direct';
 			record.requirePatientContactNumber = Number(record.requirePatientContactNumber ?? 0) === 1 ? 1 : 0;
 			record.amrEnabled = Number(record.amrEnabled ?? 1);
@@ -194,6 +198,9 @@ export default class ApplicationSettings {
 	public async updateApplicationSettings(tenantId: number, data: ApplicationSettingsData): Promise<boolean> {
 		if (data.labCheckoutMode !== undefined && !isLabCheckoutMode(data.labCheckoutMode)) throw new Error('Invalid laboratory checkout mode');
 		if (data.billingLayout !== undefined && !isBillingLayout(data.billingLayout)) throw new Error('Invalid billing layout');
+		if (data.analyticsFinancialDataMode !== undefined && !isAnalyticsFinancialDataMode(data.analyticsFinancialDataMode)) {
+			throw new Error('Invalid analytics financial data mode');
+		}
 		const connection = await KnexConnection(tenantId);
 		await migrateBillingLayout(connection);
 		const {
@@ -295,6 +302,10 @@ export default class ApplicationSettings {
 				const record = {
 					labCheckoutMode: data.labCheckoutMode ?? (isLabCheckoutMode(existing?.labCheckoutMode) ? existing.labCheckoutMode : 'direct'),
 					billingLayout: data.billingLayout ?? (isBillingLayout(existing?.billingLayout) ? existing.billingLayout : 'multi-compact'),
+					analyticsFinancialDataMode: data.analyticsFinancialDataMode ??
+						(isAnalyticsFinancialDataMode(existing?.analyticsFinancialDataMode)
+							? existing.analyticsFinancialDataMode
+							: DEFAULT_ANALYTICS_FINANCIAL_DATA_MODE),
 					bulkregistration,
 					fontsize,
 					textcolor,

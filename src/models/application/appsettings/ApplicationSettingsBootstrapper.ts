@@ -48,6 +48,7 @@ export async function bootstrapApplicationSettings(tenantId = 1): Promise<void> 
                { name: 'moduleConfiguration', add: (table) => table.text('moduleConfiguration', 'longtext').nullable() },
                { name: 'emailModuleActivated', add: (table) => table.boolean('emailModuleActivated').notNullable().defaultTo(false) },
                { name: 'country_code', add: (table) => table.string('country_code', 2).nullable() },
+               { name: 'analyticsFinancialDataMode', add: (table) => table.enu('analyticsFinancialDataMode', ['locked_only', 'all_records']).notNullable().defaultTo('locked_only') },
           ];
 
           for (const column of columns) {

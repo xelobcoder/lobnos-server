@@ -104,6 +104,17 @@ describe('tenant workspace layout migration', () => {
           expect(t.table.json).toHaveBeenCalledWith('ageVariationLimits');
           expect(t.column.nullable).toHaveBeenCalled();
      });
+     it('adds the analytics financial data mode with a locked-only default', async () => {
+          const t = database(true, true);
+          t.schema.hasColumn.mockImplementation(async (_table, column) => column !== 'analyticsFinancialDataMode');
+          mocks.connection.mockResolvedValue(t.db);
+
+          await bootstrapApplicationSettings(42);
+
+          expect(t.table.enu).toHaveBeenCalledWith('analyticsFinancialDataMode', ['locked_only', 'all_records']);
+          expect(t.column.notNullable).toHaveBeenCalled();
+          expect(t.column.defaultTo).toHaveBeenCalledWith('locked_only');
+     });
      it('propagates migration failure instead of marking a tenant ready', async () => {
           const t = database();
           t.schema.alterTable.mockRejectedValue(new Error('DDL failed'));

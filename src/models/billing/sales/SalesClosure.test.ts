@@ -4,9 +4,10 @@ import mysql from 'mysql2/promise';
 vi.mock('../../../hooks/helper', () => ({ promisifyQuery: vi.fn() }));
 vi.mock('../../../database/KnexConnections', () => ({default: vi.fn()}));
 import { salesClosurePredicate } from './SalesClosure';
-import { financialTrendQuery, scopeFinancialQuery } from './AnalyticsBilling';
+import { financialTrendQuery, scopeAnalyticsFinancialQuery, scopeFinancialQuery } from './AnalyticsBilling';
 import { salesReportQueries, parseSalesReportFilters } from './SalesExpensesReport';
 import OutstandingClass from '../outstanding/outstanding_class';
+import KnexConnection from '../../../database/KnexConnections';
 const capabilities = (signed = true, tables: string[] = []) => ({schema: {
     hasColumn: async () => signed, hasTable: async (table: string) => tables.includes(table),
 }});
@@ -31,6 +32,41 @@ describe('closed sales reporting', () => {
             expect(trend).toContain('DATE_FORMAT(bill.billedon');
             expect(trend).toContain(closure);
         } finally { await db.destroy(); }
+    });
+});
+
+describe('analytics financial data setting', () => {
+    it.each([
+        ['locked_only', true],
+        ['all_records', false],
+    ])('selects the %s scope while preserving branch filtering', async (mode, lockedOnly) => {
+        const query = {
+            where: vi.fn().mockReturnThis(),
+            first: vi.fn().mockResolvedValue({ analyticsFinancialDataMode: mode }),
+        };
+        const db: any = vi.fn(() => query);
+        db.schema = {
+            hasTable: vi.fn().mockResolvedValue(true),
+            hasColumn: vi.fn().mockResolvedValue(true),
+        };
+        vi.mocked(KnexConnection).mockResolvedValue(db);
+
+        const scoped = await scopeAnalyticsFinancialQuery(17, financialTrendQuery('daily'), 5);
+        expect(scoped).toContain('bill.branchid = 5');
+        expect(scoped.includes("closure.status = 'finalized'")).toBe(lockedOnly);
+        expect(scoped.includes("record_lock.source_table = 'expense_payments'")).toBe(lockedOnly);
+    });
+
+    it('keeps expense-payment aliases valid while applying the selected lock scope', () => {
+        const scoped = scopeFinancialQuery(
+            'SELECT exp.id FROM expense_payments AS exp',
+            5,
+            '1=1',
+            "EXISTS (SELECT 1 FROM financial_record_locks AS record_lock WHERE record_lock.source_table = 'expense_payments' AND record_lock.source_ref = CAST(expense_payments.id AS CHAR))",
+        );
+        expect(scoped).toContain(') AS exp');
+        expect(scoped).not.toContain('AS expense_payments AS exp');
+        expect(scoped).toContain("record_lock.source_table = 'expense_payments'");
     });
 });
 
