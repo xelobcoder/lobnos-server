@@ -8,6 +8,7 @@ import { PrimesmsEventsRepository } from "./PrimesmsEventsRepository";
 import { validateModuleConfiguration } from "../../../Tenancy/FacilityModules";
 import logger from "../../../../hooks/logger";
 import { criticalHoldApplies } from "../../../operations/CriticalActionService";
+import { resolvePatientSmsRecipient } from "../PatientSmsRecipients";
 
 import { isSmsActive } from '../SmsActivation';
 
@@ -49,7 +50,7 @@ export class PrimeEventsSMSDataSource {
 
 
 
-     async paymentConfirmationEvent(tenantId: number, billingid: number, employeeid: number): Promise<{ status: boolean | string } | undefined> {
+     async paymentConfirmationEvent(tenantId: number, billingid: number, employeeid: number, recipientPosition?: number): Promise<{ status: boolean | string } | undefined> {
           try {
                const isActive = await this.isEventActive('PAYMENT_CONFIRMATION_SMS');
                if (!isActive) return;
@@ -85,9 +86,10 @@ export class PrimeEventsSMSDataSource {
                if (!event) return;
                const parsedContent = await this.parsedEventTemplate(tenantId, data, event.content);
                const smscontent = parsedContent + '';
-               const phonee164 = result[0].mobile_number ? result[0].mobile_number.replace(/^\+/, '') : '';
+               const recipient = await resolvePatientSmsRecipient(connection, Number(result[0].patientid), recipientPosition);
+               if (!recipient) return { status: false };
                const refid = result[0].patientid;
-               return await this.sendSMSMessage(smscontent, phonee164, 'PAYMENT_CONFIRMATION_SMS', refid, true, employeeid,`${billingid}:${JSON.stringify(billinghx)}`);
+               return await this.sendSMSMessage(smscontent, recipient.phone, 'PAYMENT_CONFIRMATION_SMS', refid, true, employeeid,`${billingid}:${JSON.stringify(billinghx)}`);
           } catch (error) {
                console.error('Error in paymentConfirmationEvent:', error);
                throw error;
@@ -118,39 +120,33 @@ export class PrimeEventsSMSDataSource {
           return await this.sendSMSMessage(parsedContent as string, phonee164, 'PATIENT_REGISTRATION_SMS', patientid, true, employeeId);
      }
 
-     async patientBirthDayMessageLogging(tenantId: number, patientid: number, employeeId: number) {
+     async patientBirthDayMessageLogging(tenantId: number, patientid: number, employeeId: number, recipientPosition?: number) {
           const isActive = await this.isEventActive('BIRTHDAY_SMS');
           if (!isActive) return;
           const data = await new Registration().getPatientBasicData(tenantId, patientid);
           const event = await this.repo.findByCode('BIRTHDAY_SMS');
           if (!data || !event) return;
           const parsedContent = await this.parsedEventTemplate(tenantId, data, event.content);
-          let phonee164 = '';
-          if ('phone' in data && data.phone) phonee164 = String(data.phone).replace(/^\+/, '');
-          else if ('phonenumber' in data && data.phonenumber) phonee164 = String(data.phonenumber).replace(/^\+/, '');
-          else if ('mobile' in data && data.mobile) phonee164 = String(data.mobile).replace(/^\+/, '');
-          else if ('mobile_number' in data && data.mobile_number) phonee164 = String(data.mobile_number).replace(/^\+/, '');
-          return await this.sendSMSMessage(parsedContent as string, phonee164, 'BIRTHDAY_SMS', patientid, true, employeeId);
+          const connection = await KnexConnection(tenantId);
+          const recipient = await resolvePatientSmsRecipient(connection, patientid, recipientPosition);
+          if (!recipient) return { status: false };
+          return await this.sendSMSMessage(parsedContent as string, recipient.phone, 'BIRTHDAY_SMS', patientid, true, employeeId);
      }
 
-     async patientHolidayGreetingEvent(tenantId: number, patientid: number, employeeId: number): Promise<{ status: boolean | string } | undefined> {
+     async patientHolidayGreetingEvent(tenantId: number, patientid: number, employeeId: number, recipientPosition?: number): Promise<{ status: boolean | string } | undefined> {
           const isActive = await this.isEventActive('HOLIDAY_GREETING_SMS');
           if (!isActive) return;
           const data = await new Registration().getPatientBasicData(tenantId, patientid);
           const event = await this.repo.findByCode('HOLIDAY_GREETING_SMS');
           if (!data || !event) return;
           const parsedContent = await this.parsedEventTemplate(tenantId, data, event.content);
-          let phone = '';
-          if ('contactpointer' in data && data.contactpointer === 'relative' && 'relativecontactnumber' in data && data.relativecontactnumber) {
-               phone = String(data.relativecontactnumber);
-          } else if ('phone' in data && data.phone) phone = String(data.phone);
-          else if ('phonenumber' in data && data.phonenumber) phone = String(data.phonenumber);
-          else if ('mobile' in data && data.mobile) phone = String(data.mobile);
-          else if ('mobile_number' in data && data.mobile_number) phone = String(data.mobile_number);
-          return await this.sendSMSMessage(parsedContent as string, phone.replace(/^\+/, ''), 'HOLIDAY_GREETING_SMS', patientid, true, employeeId);
+          const connection = await KnexConnection(tenantId);
+          const recipient = await resolvePatientSmsRecipient(connection, patientid, recipientPosition);
+          if (!recipient) return { status: false };
+          return await this.sendSMSMessage(parsedContent as string, recipient.phone, 'HOLIDAY_GREETING_SMS', patientid, true, employeeId);
      }
 
-     async criticalValuesEvent(tenantId: number, ascensionid: number, employeeId: number): Promise<{ status: boolean | string } | undefined> {
+     async criticalValuesEvent(tenantId: number, ascensionid: number, employeeId: number, recipientPosition?: number): Promise<{ status: boolean | string } | undefined> {
           const isActive = await this.isEventActive('CRITICAL_VALUES_SMS');
           if (!isActive) return;
           const connection = await KnexConnection(tenantId);
@@ -169,14 +165,13 @@ export class PrimeEventsSMSDataSource {
           const event = await this.repo.findByCode('CRITICAL_VALUES_SMS');
           if (!event) return;
           const parsedContent = await this.parsedEventTemplate(tenantId, result, event.content);
-          const phone = result.contactpointer === 'relative' && result.relativecontactnumber
-               ? String(result.relativecontactnumber)
-               : String(result.mobile_number || result.phone || result.phonenumber || result.mobile || '');
-          return await this.sendSMSMessage(parsedContent as string, phone.replace(/^\+/, ''), 'CRITICAL_VALUES_SMS', ascensionid, true, employeeId);
+          const recipient = await resolvePatientSmsRecipient(connection, Number(result.patientid), recipientPosition);
+          if (!recipient) return { status: false };
+          return await this.sendSMSMessage(parsedContent as string, recipient.phone, 'CRITICAL_VALUES_SMS', ascensionid, true, employeeId);
      }
 
 
-     async patientTransactionEventData(tenantId: number, billingid: number, employeeId: number): Promise<{ status: boolean | string } | undefined> {
+     async patientTransactionEventData(tenantId: number, billingid: number, employeeId: number, recipientPosition?: number): Promise<{ status: boolean | string } | undefined> {
           const isActive = await this.isEventActive('PATIENT_BILLING_SMS');
           if (!isActive) return;
 
@@ -193,13 +188,14 @@ export class PrimeEventsSMSDataSource {
           const event = await this.repo.findByCode('PATIENT_BILLING_SMS');
           if (!event) return;
           const parsedContent = await this.parsedEventTemplate(tenantId, result[0], event.content);
-          const phonee164 = result[0].mobile_number ? result[0].mobile_number.replace(/^\+/, '') : '';
-          return await this.sendSMSMessage(parsedContent as string, phonee164, 'PATIENT_BILLING_SMS', result[0].patientid, true, employeeId,String(result[0].billingid));
+          const recipient = await resolvePatientSmsRecipient(connection, Number(result[0].patientid), recipientPosition);
+          if (!recipient) return { status: false };
+          return await this.sendSMSMessage(parsedContent as string, recipient.phone, 'PATIENT_BILLING_SMS', result[0].patientid, true, employeeId,String(result[0].billingid));
      }
 
 
 
-     async testAscensionEventDataAllDone(tenantId: number, billingid: number, createdby: number, ignoreAllMustPass: boolean = false, customMessage: string | null = null): Promise<{ status: boolean | string } | undefined> {
+     async testAscensionEventDataAllDone(tenantId: number, billingid: number, createdby: number, ignoreAllMustPass: boolean = false, customMessage: string | null = null, recipientPosition?: number): Promise<{ status: boolean | string } | undefined> {
           const isActive = await this.isEventActive('PATIENT_RESULT_READY');
           if (!isActive) return;
           // Get count of unapproved ascensions
@@ -232,13 +228,14 @@ export class PrimeEventsSMSDataSource {
           const event = await this.repo.findByCode('PATIENT_RESULT_READY');
           if (!event) return;
           const parsedContent = await this.parsedEventTemplate(tenantId, data, event.content);
-          const phonee164 = data.mobile_number ? data.mobile_number.replace(/^+/, '') : '';
-          return await this.sendSMSMessage((customMessage ? customMessage : parsedContent) as string, phonee164, 'PATIENT_RESULT_READY', data.billingid, true, createdby);
+          const recipient = await resolvePatientSmsRecipient(connection, Number(data.patientid), recipientPosition);
+          if (!recipient) return { status: false };
+          return await this.sendSMSMessage((customMessage ? customMessage : parsedContent) as string, recipient.phone, 'PATIENT_RESULT_READY', data.billingid, true, createdby);
      }
 
 
 
-     async sampleRejectionEvent(tenantId: number, ascensionid: number, employeeId: number): Promise<{ status: boolean | string } | undefined> {
+     async sampleRejectionEvent(tenantId: number, ascensionid: number, employeeId: number, recipientPosition?: number): Promise<{ status: boolean | string } | undefined> {
           const isActive = await this.isEventActive('SAMPLE_REJECTION_SMS');
           if (!isActive) return;
 
@@ -255,8 +252,9 @@ export class PrimeEventsSMSDataSource {
 
           if (!sample || !event) return;
           const parsedContent = await this.parsedEventTemplate(tenantId, sample, event.content);
-          const phonee164 = sample.mobile_number ? sample.mobile_number.replace(/^\+/, '') : '';
-          return await this.sendSMSMessage(parsedContent as string, phonee164, 'SAMPLE_REJECTION_SMS', ascensionid, true, employeeId);
+          const recipient = await resolvePatientSmsRecipient(connection, Number(sample.patientid), recipientPosition);
+          if (!recipient) return { status: false };
+          return await this.sendSMSMessage(parsedContent as string, recipient.phone, 'SAMPLE_REJECTION_SMS', ascensionid, true, employeeId);
      }
 
 

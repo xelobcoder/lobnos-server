@@ -19,8 +19,8 @@ vi.mock('../../hooks/logger', () => ({ default: { error: mocks.loggerError } }))
 
 import { BirthdayHandlers } from './BirthdayHandlers';
 
-function request(tenantId = 9, patientId = '14') {
-    return { query: { tenantId: String(tenantId) }, params: { patientId } } as any;
+function request(tenantId = 9, patientId = '14', body: Record<string, unknown> = {}) {
+    return { query: { tenantId: String(tenantId) }, params: { patientId }, body } as any;
 }
 
 function response() {
@@ -38,7 +38,6 @@ describe('manual birthday SMS trigger', () => {
         vi.clearAllMocks();
         const query: any = {
             where: vi.fn().mockReturnThis(),
-            whereNotNull: vi.fn().mockReturnThis(),
             whereRaw: vi.fn().mockReturnThis(),
             first: mocks.patient,
         };
@@ -48,7 +47,7 @@ describe('manual birthday SMS trigger', () => {
         mocks.birthday.mockResolvedValue({ status: 'success' });
     });
 
-    it('requires today’s birthday and a saved phone before queueing', async () => {
+    it('requires today’s birthday before queueing', async () => {
         mocks.patient.mockResolvedValue(undefined);
         const res = response();
 
@@ -75,5 +74,14 @@ describe('manual birthday SMS trigger', () => {
 
         expect(res.statusCode).toBe(202);
         expect(res.body).toMatchObject({ success: true, data: { status: 'queued' } });
+    });
+
+    it('passes the selected saved associated-contact position to the event sender', async () => {
+        const res = response();
+
+        await BirthdayHandlers.sendBirthdaySms(request(9, '14', { recipientPosition: 2 }), res);
+
+        expect(mocks.birthday).toHaveBeenCalledWith(9, 14, 3, 2);
+        expect(res.statusCode).toBe(202);
     });
 });

@@ -75,8 +75,13 @@ export class PhysicalSampleController {
                     response.status(409).json({ success: false, message: 'This sample has no linked test order for a rejection notification' });
                     return;
                }
+               const recipientPosition = request.body?.recipientPosition === undefined ? undefined : Number(request.body.recipientPosition);
+               if (recipientPosition !== undefined && (!Number.isSafeInteger(recipientPosition) || recipientPosition < 0)) {
+                    response.status(400).json({ success: false, message: 'Invalid recipient reference' });
+                    return;
+               }
                const result = await new PrimeEventsSMSDataSource(actor.tenantId)
-                    .sampleRejectionEvent(actor.tenantId, ascensionId, actor.employeeid);
+                    .sampleRejectionEvent(actor.tenantId, ascensionId, actor.employeeid, ...(recipientPosition === undefined ? [] : [recipientPosition]));
                if (result?.status !== 'success') {
                     response.status(409).json({ success: false, message: 'Rejection SMS was not queued. Check facility SMS activation, event settings and the patient contact.' });
                     return;
@@ -179,7 +184,7 @@ export class PhysicalSampleController {
                response.json({ success: true, data: sample });
                if (sample.communicationId) new PhysicalSampleCommunicationService(actor.tenantId).dispatch(sample.communicationId).catch(() => { });
           } catch (error: any) {
-               const status = /not found/i.test(error.message) ? 404 : /reason|required|unsupported/i.test(error.message) ? 400 : 409;
+               const status = /not found/i.test(error.message) ? 404 : /reason|required|unsupported|recipient|contact/i.test(error.message) ? 400 : 409;
                response.status(status).json({ success: false, message: error.message || 'Unable to update physical sample' });
           }
      }

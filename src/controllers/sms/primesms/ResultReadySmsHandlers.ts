@@ -9,6 +9,7 @@ const selection = z.object({
      ascensionids: z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).min(1).max(100)
           .refine(ids => new Set(ids).size === ids.length, 'Select distinct ordered tests'),
      message: z.string().max(1000).optional(),
+     recipientPosition: z.number().int().nonnegative().optional(),
 });
 const confirmedSelection = selection.extend({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/) });
 const querySchema = z.object({ billingid: id, patientid: id.optional(), page: id.max(100000).optional(), count: id.max(100).optional() });
@@ -33,8 +34,12 @@ function handler(action: 'workspace' | 'preview' | 'send' | 'history') {
                     if (action === 'send') {
                          const fingerprint = confirmedSelection.parse(input.data).fingerprint;
                          if (!fingerprint) return res.status(400).json({ success: false, error: 'Preview the message before sending' });
-                         data = await service.send(actor, billingid, { ascensionids, message: input.data.message, fingerprint });
-                    } else data = await service.preview(actor, billingid, { ascensionids, message: input.data.message });
+                         data = await service.send(actor, billingid, {
+                              ascensionids, message: input.data.message, recipientPosition: input.data.recipientPosition, fingerprint,
+                         });
+                    } else data = await service.preview(actor, billingid, {
+                         ascensionids, message: input.data.message, recipientPosition: input.data.recipientPosition,
+                    });
                }
                return res.json({ success: true, data });
           } catch (error) {

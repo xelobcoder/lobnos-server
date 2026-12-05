@@ -120,7 +120,46 @@ describe('selected-result readiness and message scope', () => {
           expect((await service.workspace(actor, 2)).smsUnavailableReason).toContain('event is disabled');
           mocks.event.mockResolvedValue({ active: true });
           await db('new_patients').where({ patientid: 4 }).update({ mobile_number: 'invalid' });
-          expect((await service.workspace(actor, 2)).smsUnavailableReason).toContain('saved SMS number');
+          expect((await service.workspace(actor, 2)).smsUnavailableReason).toContain('saved phone contacts');
+     });
+     it('offers saved associated contacts when no valid primary number exists', async () => {
+          const { service, db } = setup();
+          await db('new_patients').where({ patientid: 4 }).update({ mobile_number: null, contactpointer: 'relative' });
+          await db('new_patients').insert({ patientid: 99, firstname: 'Owner', mobile_number: '0247654321', contactpointer: 'self' });
+          await db('patient_phone_contacts').insert([
+               { patient_id: 4, position: 0, phone: '0247654321', relationship: 'brother', contact_name: 'Example Brother' },
+               { patient_id: 4, position: 1, phone: '0248765432', relationship: 'spouse', contact_name: 'Example Spouse' },
+          ]);
+
+          const workspace = await service.workspace(actor, 2);
+          expect(workspace.patient.phone).toBeNull();
+          expect(workspace.patient.smsContacts).toEqual([
+               { position: 0, phone: '0247654321', relationship: 'brother', contactName: 'Example Brother' },
+               { position: 1, phone: '0248765432', relationship: 'spouse', contactName: 'Example Spouse' },
+          ]);
+          expect(workspace.smsAvailable).toBe(true);
+          expect(workspace.smsUnavailableReason).toBeNull();
+          await expect(service.preview(actor, 2, { ascensionids: [7] })).rejects.toThrow('Select a valid saved contact');
+
+          const preview = await service.preview(actor, 2, { ascensionids: [7], recipientPosition: 0 });
+          expect(preview).toMatchObject({
+               phone: '0247654321', recipientPosition: 0, recipientRelationship: 'brother', recipientName: 'Example Brother',
+          });
+          await service.send(actor, 2, { ascensionids: [7], recipientPosition: 0, fingerprint: preview.fingerprint });
+          expect(mocks.enqueue.mock.calls[0][2]).toBe('0247654321');
+     });
+     it('requires a new preview if the selected saved contact changes', async () => {
+          const { service, db } = setup();
+          await db('new_patients').where({ patientid: 4 }).update({ mobile_number: null, contactpointer: 'relative' });
+          await db('patient_phone_contacts').insert({
+               patient_id: 4, position: 0, phone: '0247654321', relationship: 'brother', contact_name: 'Example Brother',
+          });
+          const preview = await service.preview(actor, 2, { ascensionids: [7], recipientPosition: 0 });
+          await db('patient_phone_contacts').where({ patient_id: 4, position: 0 }).update({ phone: '0248765432' });
+          await expect(service.send(actor, 2, {
+               ascensionids: [7], recipientPosition: 0, fingerprint: preview.fingerprint,
+          })).rejects.toMatchObject({ statusCode: 409 });
+          expect(db.snapshot().primesmsjobs).toHaveLength(0);
      });
      it('enforces custom-note and rendered-message limits and returns real encoding metrics', async () => {
           const { service, db } = setup();

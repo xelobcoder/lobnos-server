@@ -9,8 +9,43 @@ import { verifyArkeselWebhook, callbackPayloadHash } from './ArkeselWebhook';
 import { decryptSmsSecret } from './SmsSecretCipher';
 import { normalizeSmsPhone } from './SmsMessageMetrics';
 import { MANUAL_APPOINTMENT_SMS, resolveAppointmentSmsContact, SHARED_APPOINTMENT_SMS_BODY } from '../../appointments/AppointmentSmsContact';
+import { phoneContactsTable } from '../../registration/PatientPhoneContacts';
 
 const LEASE_MS = 120_000;
+const PATIENT_SMS_LIFECYCLE_EVENTS = [
+    'PATIENT_BILLING_SMS',
+    'PAYMENT_CONFIRMATION_SMS',
+    'BIRTHDAY_SMS',
+    'HOLIDAY_GREETING_SMS',
+    'PATIENT_REGISTRATION_SMS',
+    'CRITICAL_VALUES_SMS',
+    'SAMPLE_REJECTION_SMS',
+    'PHYSICAL_SAMPLE_REJECTION_SMS',
+];
+
+async function patientIdForLifecycleSms(trx: any, recipient: any): Promise<number | null> {
+    if (['CRITICAL_VALUES_SMS', 'SAMPLE_REJECTION_SMS'].includes(recipient.eventcode)) {
+        const order = await trx('test_ascension as ta')
+            .innerJoin('billing as b', 'b.billingid', 'ta.billingid')
+            .where('ta.id', recipient.refid)
+            .first('b.patientid');
+        return order ? Number(order.patientid) : null;
+    }
+    return Number.isSafeInteger(Number(recipient.refid)) && Number(recipient.refid) > 0
+        ? Number(recipient.refid)
+        : null;
+}
+
+async function hasSavedPatientSmsDestination(trx: any, patientId: number | null, destination: string | null) {
+    if (!patientId || !destination) return false;
+    const patient = await trx('new_patients').where({ patientid: patientId })
+        .first('patientid', 'mobile_number', 'contactpointer');
+    if (!patient) return false;
+    if (patient.contactpointer !== 'relative' && normalizeSmsPhone(patient.mobile_number) === destination) return true;
+    const contacts = await trx(phoneContactsTable).where({ patient_id: patientId }).select('phone');
+    return contacts.some((contact: any) => normalizeSmsPhone(contact.phone) === destination);
+}
+
 function providerMessageId(row: any): string | null {
     const raw = row?.id ?? row?.message_id ?? row?.messageId ?? row?.sms_id ?? row?.smsId;
     const value = typeof raw === 'number' && Number.isSafeInteger(raw) ? String(raw) : raw;
@@ -132,7 +167,7 @@ export async function processSmsDispatch(tenantId: number, db: any, dispatch: an
         if(provider){const current=await db('sms_provider_settings').where({id:1}).first();if(current&&(!current.is_active||current.paused_reason||!dispatch.sandbox&&current.sandbox||decryptSmsSecret(current.api_key)!==configuredKey)){await block('Provider settings changed. Review account settings and resume the queue.');return;}}
 
         const first=pending.shift(), batch=[first];
-        if(!send && first.eventcode !== MANUAL_APPOINTMENT_SMS)for(let i=0;i<pending.length&&batch.length<50;){if(!dispatch.sandbox || pending[i].personalizedbody===first.personalizedbody)batch.push(pending.splice(i,1)[0]);else i++;}
+        if(!send && ![MANUAL_APPOINTMENT_SMS, 'PATIENT_RESULT_READY', ...PATIENT_SMS_LIFECYCLE_EVENTS].includes(first.eventcode))for(let i=0;i<pending.length&&batch.length<50;){if(!dispatch.sandbox || pending[i].personalizedbody===first.personalizedbody)batch.push(pending.splice(i,1)[0]);else i++;}
         const claimed=await db.transaction(async(trx:any)=>{
             const lease=await trx('sms_campaign_dispatch').where({jobid:dispatch.jobid}).forUpdate().first();
             if(lease?.state!=='processing'||lease.lease_token!==dispatch.lease_token)return false;
@@ -142,6 +177,28 @@ export async function processSmsDispatch(tenantId: number, db: any, dispatch: an
                 if (contact?.phone !== first.phonee164 || (contact.shared && first.personalizedbody !== SHARED_APPOINTMENT_SMS_BODY)) {
                     await trx('primesmsjobrecipients').where({ recid: first.recid, deliverystatus: 'queued' })
                         .update({ deliverystatus: 'failed', errorcode: 'Appointment contact changed. Review the contact and queue a new reminder.' });
+                    return 'contact_changed';
+                }
+            } else if (first.eventcode === 'PATIENT_RESULT_READY') {
+                const bill = await trx('billing').where({ billingid: first.refid }).first('patientid');
+                const patient = bill ? await trx('new_patients').where({ patientid: bill.patientid })
+                    .first('patientid', 'mobile_number', 'contactpointer') : null;
+                const destination = normalizeSmsPhone(first.phonee164);
+                const contacts = patient ? await trx(phoneContactsTable).where({ patient_id: patient.patientid }).select('phone') : [];
+                const isPrimary = patient?.contactpointer !== 'relative'
+                    && normalizeSmsPhone(patient?.mobile_number) === destination;
+                const isSavedContact = contacts.some((contact: any) => normalizeSmsPhone(contact.phone) === destination);
+                if (!destination || (!isPrimary && !isSavedContact)) {
+                    await trx('primesmsjobrecipients').where({ recid: first.recid, deliverystatus: 'queued' })
+                        .update({ deliverystatus: 'failed', errorcode: 'Result-ready contact changed. Review the contact and queue a new notification.' });
+                    return 'contact_changed';
+                }
+            } else if (PATIENT_SMS_LIFECYCLE_EVENTS.includes(first.eventcode)) {
+                const patientId = await patientIdForLifecycleSms(trx, first);
+                const destination = normalizeSmsPhone(first.phonee164);
+                if (!await hasSavedPatientSmsDestination(trx, patientId, destination)) {
+                    await trx('primesmsjobrecipients').where({ recid: first.recid, deliverystatus: 'queued' })
+                        .update({ deliverystatus: 'failed', errorcode: 'Saved patient contact changed. Review the contact and queue a new notification.' });
                     return 'contact_changed';
                 }
             }

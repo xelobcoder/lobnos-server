@@ -146,6 +146,57 @@ describe('sample validation worklist', () => {
      });
 });
 
+describe('physical sample rejection SMS recipient selection', () => {
+     const setup = async () => {
+          const sample = { id: 10, sample_uid: 'S-10', patientid: 1, status: 'received', version: 1 };
+          const inserts: Array<{ table: string; data: any }> = [];
+          const trx: any = vi.fn((table: string) => {
+               const query: any = {};
+               for (const method of ['where', 'forUpdate', 'orderBy']) query[method] = vi.fn(() => query);
+               query.first = vi.fn(async () => table === 'physical_samples' ? sample
+                    : table === 'applicationsettings' ? { byPassSampleValidation: 0 }
+                    : table === 'new_patients' ? { mobile_number: null, contactpointer: 'relative' }
+                    : undefined);
+               query.update = vi.fn(async () => 1);
+               query.insert = vi.fn(async (data: any) => {
+                    inserts.push({ table, data });
+                    return [inserts.length];
+               });
+               query.select = vi.fn(async () => table === 'patient_phone_contacts'
+                    ? [{ position: 0, phone: '0241234567', relationship: 'brother', contact_name: 'Ama' }]
+                    : []);
+               query.then = (resolve: any, reject: any) => Promise.resolve([]).then(resolve, reject);
+               return query;
+          });
+          vi.mocked(KnexConnection).mockResolvedValue({
+               transaction: (callback: any) => callback(trx),
+          } as any);
+          const service = new PhysicalSampleService(9);
+          vi.spyOn(service, 'detail').mockResolvedValue({ id: 10, status: 'rejected' });
+          return { service, trx, inserts };
+     };
+
+     it('requires an explicit associated contact when the patient has no self-owned primary number', async () => {
+          const { service, inserts } = await setup();
+          await expect(service.transition(10, 'rejected', 7, 'Insufficient sample', {
+               communication: { channels: ['sms'], message: 'Please return for recollection.' },
+          })).rejects.toThrow('Select a valid primary number or saved associated contact for SMS');
+          expect(inserts.some(item => item.table === 'physical_sample_communications')).toBe(false);
+     });
+
+     it('persists the selected saved contact position for dispatch-time verification', async () => {
+          const { service, inserts } = await setup();
+          await service.transition(10, 'rejected', 7, 'Insufficient sample', {
+               communication: { channels: ['sms'], message: 'Please return for recollection.', recipientPosition: 0 },
+          });
+          expect(inserts.find(item => item.table === 'physical_sample_communications')?.data).toMatchObject({
+               recipient_position: 0,
+               patientid: 1,
+               requested_channels: '["sms"]',
+          });
+     });
+});
+
 describe('specimen lifecycle integration with historical sample operations', () => {
      it.each(['transition', 'requestReview', 'decideReview'])('does not resurrect a disposed specimen through %s', async operation => {
           const writes = vi.fn();

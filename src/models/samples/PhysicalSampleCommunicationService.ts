@@ -7,9 +7,9 @@ import { EmailTemplatesRepo } from '../application/email/repositories/EmailTempl
 import { EmailQueueService } from '../application/email/services/EmailQueueService';
 import { ProviderFactory } from '../application/email/services/ProviderFactory';
 import { TemplateRenderer } from '../application/email/services/TemplateRenderer';
-import { PrimeSmsJobsRepo } from '../application/sms/repositories/PrimeSmsJobsRepo';
 import { PrimeSmsJobRecipientsRepo } from '../application/sms/repositories/PrimeSmsJobRecipientsRepo';
-import { SmsJobsService } from '../application/sms/services/SmsJobsService';
+import { SmsCampaignService } from '../application/sms/SmsCampaignService';
+import { resolvePatientSmsRecipient } from '../application/sms/PatientSmsRecipients';
 
 export type SampleCommunicationChannel = 'sms' | 'email';
 
@@ -21,7 +21,7 @@ export class PhysicalSampleCommunicationService {
           const communication = await connection('physical_sample_communications as communication')
                .join('physical_samples as sample', 'sample.id', 'communication.sample_id')
                .join('new_patients as patient', 'patient.patientid', 'communication.patientid')
-               .select('communication.*', 'sample.sample_uid', 'patient.email', 'patient.mobile_number')
+               .select('communication.*', 'sample.sample_uid', 'patient.email')
                .where('communication.id', communicationId)
                .first();
           if (!communication) throw new Error('Sample communication not found');
@@ -83,19 +83,27 @@ export class PhysicalSampleCommunicationService {
           const [attemptId] = await connection('physical_sample_delivery_attempts').insert({ communication_id: communication.id, channel, attempt_number: attemptNumber, status: 'pending', created_at: new Date() });
           try {
                if (channel === 'sms') {
-                    if (!communication.mobile_number) throw new Error('Patient has no mobile number');
-                    const jobsRepo = new PrimeSmsJobsRepo(this.tenantId);
+                    const recipientPosition = communication.recipient_position == null
+                         ? undefined
+                         : Number(communication.recipient_position);
+                    const recipient = await resolvePatientSmsRecipient(
+                         connection,
+                         Number(communication.patientid),
+                         recipientPosition,
+                    );
+                    if (!recipient) throw new Error('The selected SMS contact is no longer available');
                     const recipientsRepo = new PrimeSmsJobRecipientsRepo(this.tenantId);
-                    const jobId = await new SmsJobsService(jobsRepo, recipientsRepo, this.tenantId).createJob({
-                         customBody: communication.message,
-                         category: 'patient',
-                         recipientScope: 'single',
-                         targetIds: [{ id: communication.patientid, phone: String(communication.mobile_number) }],
-                         sendType: 'immediate',
-                         createdBy: Number(communication.requested_by),
-                    }, this.tenantId);
+                    const jobId = await new SmsCampaignService(this.tenantId).enqueueEvent(
+                         communication.message,
+                         recipient.phone,
+                         'PHYSICAL_SAMPLE_REJECTION_SMS',
+                         Number(communication.patientid),
+                         Number(communication.requested_by),
+                         'patient',
+                         String(communication.id),
+                    );
                     const recipients = await recipientsRepo.findAllByJob(jobId);
-                    await connection('physical_sample_delivery_attempts').where({ id: attemptId }).update({ status: 'queued', recipient_masked: this.maskPhone(communication.mobile_number), sms_job_id: jobId, sms_recipient_id: recipients[0]?.recid || null, attempted_at: new Date() });
+                    await connection('physical_sample_delivery_attempts').where({ id: attemptId }).update({ status: 'queued', recipient_masked: this.maskPhone(recipient.phone), sms_job_id: jobId, sms_recipient_id: recipients[0]?.recid || null, attempted_at: new Date() });
                } else {
                     if (!communication.email) throw new Error('Patient has no email address');
                     const queueRepo = new EmailQueueRepo(this.tenantId);

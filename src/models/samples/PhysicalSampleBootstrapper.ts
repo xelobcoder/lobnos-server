@@ -134,12 +134,18 @@ export async function bootstrapPhysicalSampleTables(tenantId = 1): Promise<void>
                table.text('message').notNullable();
                table.json('requested_channels').notNullable();
                table.integer('requested_by').unsigned().notNullable();
+               table.integer('recipient_position').unsigned().nullable();
                table.string('preference_snapshot', 255).nullable();
                table.enum('status', ['pending', 'queued', 'partial', 'sent', 'failed', 'none']).notNullable().defaultTo('pending');
                table.string('idempotency_key', 100).notNullable().unique('uq_sample_communication_idempotency');
                table.datetime('created_at').notNullable().defaultTo(connection.fn.now());
                table.datetime('updated_at').notNullable().defaultTo(connection.fn.now());
                table.index(['sample_id', 'created_at'], 'idx_sample_communication_history');
+          });
+     }
+     if (!(await connection.schema.hasColumn('physical_sample_communications', 'recipient_position'))) {
+          await connection.schema.alterTable('physical_sample_communications', table => {
+               table.integer('recipient_position').unsigned().nullable();
           });
      }
 

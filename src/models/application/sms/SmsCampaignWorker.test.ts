@@ -38,6 +38,77 @@ describe('durable SMS campaign processing',()=>{
   expect(db.snapshot().primesmsjobrecipients[0]).toMatchObject({deliverystatus:'failed',errorcode:expect.stringContaining('Appointment contact changed')});
   expect(db.snapshot().sms_campaign_dispatch[0].state).toBe('completed');
  });
+ it('sends a result-ready notification to a selected associated contact even when another patient owns the number',async()=>{
+  const db=harness();
+  await db('billing').insert({billingid:1,patientid:1});
+  await db('new_patients').insert({patientid:1,mobile_number:null,contactpointer:'relative'});
+  await db('new_patients').insert({patientid:2,mobile_number:'0241234567',contactpointer:'self'});
+  await db('patient_phone_contacts').insert({patient_id:1,position:0,phone:'0241234567',relationship:'brother'});
+  await db('primesmsjobrecipients').where({recid:1}).update({eventcode:'PATIENT_RESULT_READY'});
+  const send=vi.fn(async()=>({status:'success',data:[{id:'result-ready'}]}));
+  await processSmsDispatch(7,db,await claimSmsDispatch(db),send);
+  expect(send).toHaveBeenCalledOnce();
+  expect(db.snapshot().primesmsjobrecipients[0].deliverystatus).toBe('submitted');
+ });
+ it('fails a result-ready notification if its saved contact was removed before dispatch',async()=>{
+  const db=harness();
+  await db('billing').insert({billingid:1,patientid:1});
+  await db('new_patients').insert({patientid:1,mobile_number:null,contactpointer:'relative'});
+  await db('patient_phone_contacts').insert({patient_id:1,position:0,phone:'0247654321',relationship:'brother'});
+  await db('primesmsjobrecipients').where({recid:1}).update({eventcode:'PATIENT_RESULT_READY'});
+  const send=vi.fn();
+  await processSmsDispatch(7,db,await claimSmsDispatch(db),send);
+  expect(send).not.toHaveBeenCalled();
+  expect(db.snapshot().primesmsjobrecipients[0]).toMatchObject({
+   deliverystatus:'failed',errorcode:expect.stringContaining('Result-ready contact changed'),
+  });
+ });
+ it('sends a payment lifecycle notification to a selected associated contact even when another patient owns the number',async()=>{
+  const db=harness();
+  await db('new_patients').insert([
+   {patientid:1,mobile_number:null,contactpointer:'relative'},
+   {patientid:2,mobile_number:'0241234567',contactpointer:'self'},
+  ]);
+  await db('patient_phone_contacts').insert({patient_id:1,position:0,phone:'0241234567',relationship:'brother'});
+  await db('primesmsjobrecipients').where({recid:1}).update({eventcode:'PAYMENT_CONFIRMATION_SMS',refid:1});
+  const send=vi.fn(async()=>({status:'success',data:[{id:'payment-contact'}]}));
+  await processSmsDispatch(7,db,await claimSmsDispatch(db),send);
+  expect(send).toHaveBeenCalledOnce();
+  expect(db.snapshot().primesmsjobrecipients[0].deliverystatus).toBe('submitted');
+ });
+ it('blocks a lifecycle notification when the selected associated contact was removed before dispatch',async()=>{
+  const db=harness();
+  await db('new_patients').insert({patientid:1,mobile_number:null,contactpointer:'relative'});
+  await db('primesmsjobrecipients').where({recid:1}).update({eventcode:'BIRTHDAY_SMS',refid:1});
+  const send=vi.fn();
+  await processSmsDispatch(7,db,await claimSmsDispatch(db),send);
+  expect(send).not.toHaveBeenCalled();
+  expect(db.snapshot().primesmsjobrecipients[0]).toMatchObject({
+   deliverystatus:'failed',errorcode:expect.stringContaining('Saved patient contact changed'),
+  });
+ });
+ it('sends a physical-sample rejection message to the selected saved associated contact',async()=>{
+  const db=harness();
+  await db('new_patients').insert({patientid:1,mobile_number:null,contactpointer:'relative'});
+  await db('new_patients').insert({patientid:2,mobile_number:'0241234567',contactpointer:'self'});
+  await db('patient_phone_contacts').insert({patient_id:1,position:0,phone:'0241234567',relationship:'brother'});
+  await db('primesmsjobrecipients').where({recid:1}).update({eventcode:'PHYSICAL_SAMPLE_REJECTION_SMS',refid:1});
+  const send=vi.fn(async()=>({status:'success',data:[{id:'sample-rejection'}]}));
+  await processSmsDispatch(7,db,await claimSmsDispatch(db),send);
+  expect(send).toHaveBeenCalledOnce();
+  expect(db.snapshot().primesmsjobrecipients[0].deliverystatus).toBe('submitted');
+ });
+ it('fails a physical-sample rejection message if its selected contact was removed',async()=>{
+  const db=harness();
+  await db('new_patients').insert({patientid:1,mobile_number:null,contactpointer:'relative'});
+  await db('primesmsjobrecipients').where({recid:1}).update({eventcode:'PHYSICAL_SAMPLE_REJECTION_SMS',refid:1});
+  const send=vi.fn();
+  await processSmsDispatch(7,db,await claimSmsDispatch(db),send);
+  expect(send).not.toHaveBeenCalled();
+  expect(db.snapshot().primesmsjobrecipients[0]).toMatchObject({
+   deliverystatus:'failed',errorcode:expect.stringContaining('Saved patient contact changed'),
+  });
+ });
  beforeEach(()=>{vi.clearAllMocks();mocks.config.mockResolvedValue({sandbox:false});mocks.reports.mockImplementation(async(ids:string[])=>({status:'success',data:Object.fromEntries(await Promise.all(ids.map(async id=>[id,(await mocks.report(id))?.data])))}));});
  it('does not claim a future campaign',async()=>{const db=harness({available_at:new Date(now.getTime()+60000)});expect(await claimSmsDispatch(db,now)).toBeNull();});
  it('lets only one competing worker claim a campaign',async()=>{const db=harness();const claims=await Promise.all([claimSmsDispatch(db,now),claimSmsDispatch(db,now)]);expect(claims.filter(Boolean)).toHaveLength(1);});

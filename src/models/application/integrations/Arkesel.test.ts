@@ -11,13 +11,19 @@ describe('Arkesel v2 adapter contracts',()=>{
  it('allows 1000 UUID reports and rejects a larger request without any network call',async()=>{const service=new SmsService(1,config);await service.getMessageReports(Array.from({length:1000},(_,i)=>'id-'+i));expect(request.mock.calls[0][0]).toContain('message-reports');request.mockClear();await expect(service.getMessageReports(Array.from({length:1001},(_,i)=>'id-'+i))).rejects.toThrow('1000');expect(request).not.toHaveBeenCalled();});
  it.each([401,402,403,422])('returns actionable confirmed provider failure %s',async status=>{request.mockResolvedValue(new Response(JSON.stringify({status:'error'}),{status}));const result=await new SmsService(1,config).sendSms(['0241234567'],'Test');expect(result).toMatchObject({status:'error',code:status,uncertain:false});});
  it('surfaces static field validation details but hides arbitrary provider content',async()=>{request.mockResolvedValue(new Response(JSON.stringify({status:'error',message:'The message field is required.'}),{status:422}));expect((await new SmsService(1,config).sendSms(['0241234567'],'Test')).message).toBe('The message field is required.');request.mockResolvedValue(new Response(JSON.stringify({status:'error',message:'Private customer 0241234567'}),{status:422}));expect((await new SmsService(1,config).sendSms(['0241234567'],'Test')).message).toBe('Arkesel rejected the message fields');});
- it('logs a sanitized SMS provider response without recipient or raw response data',async()=>{
+ it('logs sanitized SMS validation diagnostics without recipient or message data',async()=>{
   const log=vi.spyOn(console,'log').mockImplementation(()=>{});
   try{
-   request.mockResolvedValue(new Response(JSON.stringify({status:'error',code:422,message:'The message field is required.',data:{recipient:'0241234567',message:'Private message'}}),{status:422}));
+   request.mockResolvedValue(new Response(JSON.stringify({
+    status:'error',code:422,message:'The recipients.0 field is invalid for customer 0241234567.',
+    errors:{'recipients.0':['Private customer 0241234567'],'message':['Private message']},
+    data:{recipient:'0241234567',message:'Private message'},
+   }),{status:422}));
    await new SmsService(1,config).sendSms(['0241234567'],'Private message');
    expect(log).toHaveBeenCalledWith('[Arkesel] SMS provider response',{
-    endpoint:'/api/v2/sms/send',httpStatus:422,providerStatus:'error',providerCode:422,providerMessage:'The message field is required.',
+    endpoint:'/api/v2/sms/send',httpStatus:422,providerStatus:'error',providerCode:422,providerMessage:'Arkesel rejected the message fields',
+    requestSummary:{fields:['message','recipients','sender'],senderLength:8,messageLength:15,recipientCount:1,callbackUrlPresent:false},
+    validationFields:['message','recipients.0'],
     providerDataType:'object',providerDataCount:null,providerDataFields:['recipient'],providerDataIdTypes:[],
    });
    expect(JSON.stringify(log.mock.calls)).not.toMatch(/0241234567|Private message/);

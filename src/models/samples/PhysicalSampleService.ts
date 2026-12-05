@@ -4,6 +4,7 @@ import type { Knex } from 'knex';
 import KnexConnection from '../../database/KnexConnections';
 import ApplicationSettings from '../application/appsettings/appset';
 import { collectionCenterSnapshot, collectionCentersTable } from './SampleCollectionCenters';
+import { resolvePatientSmsRecipient } from '../application/sms/PatientSmsRecipients';
 
 export type PhysicalSampleStatus = 'planned' | 'collection_started' | 'collected' | 'received' | 'accepted' | 'rejected' | 'recollection_required';
 
@@ -45,6 +46,7 @@ export interface CreatePhysicalSampleInput {
 export interface SampleRejectionCommunicationInput {
      channels: Array<'sms' | 'email'>;
      message: string;
+     recipientPosition?: number;
 }
 
 export interface PhysicalSampleReportFilters {
@@ -455,7 +457,28 @@ export class PhysicalSampleService {
                     const channels = [...new Set(options.communication.channels || [])].filter((channel) => channel === 'sms' || channel === 'email');
                     const message = String(options.communication.message || '').trim();
                     if (channels.length && !message) throw new Error('A patient message is required when SMS or email is selected');
-                    const [id] = await trx('physical_sample_communications').insert({ sample_id: sampleId, sample_event_id: eventId, patientid: sample.patientid, message: message || `Sample ${sample.sample_uid} was rejected and requires recollection.`, requested_channels: JSON.stringify(channels), requested_by: actorEmployeeId, preference_snapshot: channels.length ? channels.join(',') : 'none', status: channels.length ? 'pending' : 'none', idempotency_key: `${options.idempotencyKey || eventId}:communication`, created_at: now, updated_at: now });
+                    const recipientPosition = options.communication.recipientPosition;
+                    if (channels.includes('sms')) {
+                         if (recipientPosition !== undefined && (!Number.isSafeInteger(recipientPosition) || recipientPosition < 0)) {
+                              throw new Error('Invalid SMS recipient selection');
+                         }
+                         const recipient = await resolvePatientSmsRecipient(trx, Number(sample.patientid), recipientPosition);
+                         if (!recipient) throw new Error('Select a valid primary number or saved associated contact for SMS');
+                    }
+                    const [id] = await trx('physical_sample_communications').insert({
+                         sample_id: sampleId,
+                         sample_event_id: eventId,
+                         patientid: sample.patientid,
+                         message: message || `Sample ${sample.sample_uid} was rejected and requires recollection.`,
+                         requested_channels: JSON.stringify(channels),
+                         requested_by: actorEmployeeId,
+                         recipient_position: channels.includes('sms') ? recipientPosition ?? null : null,
+                         preference_snapshot: channels.length ? channels.join(',') : 'none',
+                         status: channels.length ? 'pending' : 'none',
+                         idempotency_key: `${options.idempotencyKey || eventId}:communication`,
+                         created_at: now,
+                         updated_at: now,
+                    });
                     communicationId = Number(id);
                }
                return { ...(await this.detail(sampleId, trx)), communicationId };

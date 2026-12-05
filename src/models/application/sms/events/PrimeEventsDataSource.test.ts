@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
-     connection: vi.fn(), send: vi.fn(), event: vi.fn(), info: vi.fn(), patient: vi.fn(), parse: vi.fn(), company: vi.fn(), criticalHold: vi.fn(),
+     connection: vi.fn(), send: vi.fn(), event: vi.fn(), info: vi.fn(), patient: vi.fn(), parse: vi.fn(), company: vi.fn(), criticalHold: vi.fn(), resolveRecipient: vi.fn(),
 }));
 vi.mock('../../../../database/KnexConnections', () => ({ default: mocks.connection }));
 vi.mock('../../../../hooks/configuration', () => ({ configuration: { isMultiTenant: false } }));
@@ -13,6 +13,7 @@ vi.mock('../PrimeSms/SmsMessageParser', () => ({ SmsMessageParser: { parse: mock
 vi.mock('./PrimesmsEventsRepository', () => ({ PrimesmsEventsRepository: class { findByCode = mocks.event; } }));
 vi.mock('../../../../hooks/logger', () => ({ default: { info: mocks.info } }));
 vi.mock('../../../operations/CriticalActionService', () => ({ criticalHoldApplies: mocks.criticalHold }));
+vi.mock('../PatientSmsRecipients', () => ({ resolvePatientSmsRecipient: mocks.resolveRecipient }));
 import { PrimeEventsSMSDataSource } from './PrimeEventsDataSource';
 
 const config = (enabled: boolean) => JSON.stringify({
@@ -56,6 +57,7 @@ describe('facility SMS event activation', () => {
           expect(queue).toHaveBeenCalledWith('Welcome', '233241234567', 'PATIENT_REGISTRATION_SMS', 5, true, 9);
      });
      it('queues a manual holiday greeting to the saved patient contact', async () => {
+          mocks.resolveRecipient.mockResolvedValue({ phone: '233241234567' });
           mocks.event.mockResolvedValue({ active: 1, content: 'Season greetings' });
           mocks.patient.mockResolvedValue({
                patientid: 5, firstname: 'Example', contactpointer: 'relative',
@@ -72,6 +74,7 @@ describe('facility SMS event activation', () => {
           expect(queue).toHaveBeenCalledWith('Season greetings', '233241234567', 'HOLIDAY_GREETING_SMS', 5, true, 9);
      });
      it('requires an approved, release-clear critical result before queueing', async () => {
+          mocks.resolveRecipient.mockResolvedValue({ phone: '0241234567' });
           mocks.event.mockResolvedValue({ active: 1, content: 'Contact the laboratory' });
           mocks.company.mockResolvedValue({ name: 'Prime Laboratory Software' });
           mocks.parse.mockReturnValue('Contact the laboratory');

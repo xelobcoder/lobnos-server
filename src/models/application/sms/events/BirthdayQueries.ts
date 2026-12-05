@@ -11,7 +11,12 @@ export class BirthdayQueries {
           FROM new_patients
           WHERE 
                DATE_FORMAT(dob, '%m-%d') = DATE_FORMAT(CURDATE(), '%m-%d')
-               AND mobile_number IS NOT NULL
+               AND (mobile_number IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM patient_phone_contacts
+                    WHERE patient_phone_contacts.patient_id = new_patients.patientid
+                      AND patient_phone_contacts.phone IS NOT NULL
+                      AND TRIM(patient_phone_contacts.phone) <> ''
+               ))
           ORDER BY firstname
           LIMIT ? OFFSET ?
      `;
@@ -21,7 +26,12 @@ export class BirthdayQueries {
           FROM new_patients
           WHERE 
                DATE_FORMAT(dob, '%m-%d') = DATE_FORMAT(CURDATE(), '%m-%d')
-               AND mobile_number IS NOT NULL;
+               AND (mobile_number IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM patient_phone_contacts
+                    WHERE patient_phone_contacts.patient_id = new_patients.patientid
+                      AND patient_phone_contacts.phone IS NOT NULL
+                      AND TRIM(patient_phone_contacts.phone) <> ''
+               ));
      `;
 
      static getUpcomingBirthdays = `
@@ -42,7 +52,12 @@ export class BirthdayQueries {
                DATE_FORMAT(dob, '%m-%d') BETWEEN 
                     DATE_FORMAT(CURDATE(), '%m-%d') 
                     AND DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 7 DAY), '%m-%d')
-               AND mobile_number IS NOT NULL
+               AND (mobile_number IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM patient_phone_contacts
+                    WHERE patient_phone_contacts.patient_id = new_patients.patientid
+                      AND patient_phone_contacts.phone IS NOT NULL
+                      AND TRIM(patient_phone_contacts.phone) <> ''
+               ))
           ORDER BY days_until_birthday
           LIMIT ? OFFSET ?;
      `;
@@ -54,7 +69,12 @@ export class BirthdayQueries {
                DATE_FORMAT(dob, '%m-%d') BETWEEN 
                     DATE_FORMAT(CURDATE(), '%m-%d') 
                     AND DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 7 DAY), '%m-%d')
-               AND mobile_number IS NOT NULL;
+               AND (mobile_number IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM patient_phone_contacts
+                    WHERE patient_phone_contacts.patient_id = new_patients.patientid
+                      AND patient_phone_contacts.phone IS NOT NULL
+                      AND TRIM(patient_phone_contacts.phone) <> ''
+               ));
      `;
 
      static getWeekBirthdays = `
@@ -75,7 +95,12 @@ export class BirthdayQueries {
                DATE_FORMAT(dob, '%m-%d') BETWEEN 
                     DATE_FORMAT(CURDATE(), '%m-%d') 
                     AND DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 7 DAY), '%m-%d')
-               AND mobile_number IS NOT NULL
+               AND (mobile_number IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM patient_phone_contacts
+                    WHERE patient_phone_contacts.patient_id = new_patients.patientid
+                      AND patient_phone_contacts.phone IS NOT NULL
+                      AND TRIM(patient_phone_contacts.phone) <> ''
+               ))
           ORDER BY days_until_birthday
           LIMIT ? OFFSET ?;
      `;
@@ -87,7 +112,12 @@ export class BirthdayQueries {
                DATE_FORMAT(dob, '%m-%d') BETWEEN 
                     DATE_FORMAT(CURDATE(), '%m-%d') 
                     AND DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 7 DAY), '%m-%d')
-               AND mobile_number IS NOT NULL;
+               AND (mobile_number IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM patient_phone_contacts
+                    WHERE patient_phone_contacts.patient_id = new_patients.patientid
+                      AND patient_phone_contacts.phone IS NOT NULL
+                      AND TRIM(patient_phone_contacts.phone) <> ''
+               ));
      `;
 
      static getMonthBirthdays = `
@@ -116,7 +146,12 @@ export class BirthdayQueries {
                          AND YEAR(dob) = YEAR(CURDATE())
                     )
                )
-               AND mobile_number IS NOT NULL
+               AND (mobile_number IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM patient_phone_contacts
+                    WHERE patient_phone_contacts.patient_id = new_patients.patientid
+                      AND patient_phone_contacts.phone IS NOT NULL
+                      AND TRIM(patient_phone_contacts.phone) <> ''
+               ))
           ORDER BY days_until_birthday
           LIMIT ? OFFSET ?;
      `;
@@ -136,6 +171,11 @@ export class BirthdayQueries {
                          AND YEAR(dob) = YEAR(CURDATE())
                     )
                )
-               AND mobile_number IS NOT NULL;
+               AND (mobile_number IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM patient_phone_contacts
+                    WHERE patient_phone_contacts.patient_id = new_patients.patientid
+                      AND patient_phone_contacts.phone IS NOT NULL
+                      AND TRIM(patient_phone_contacts.phone) <> ''
+               ));
      `;
 }

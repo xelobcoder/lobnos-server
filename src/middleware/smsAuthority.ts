@@ -24,6 +24,7 @@ export function smsCapabilityFor(method: string, path: string): SmsCapability | 
     if (/\/sms-holidays(?:\/|$)/.test(path)) return method === 'GET' ? 'read' : 'manage';
     if (/\/sms-contact-groups(?:\/|$)/.test(path)) return 'sync';
     if (/\/sms-provider(?:\/|$)/.test(path)) return 'setup';
+    if (/^\/api\/v1\/sms\/events\/recipient-options$/.test(path)) return 'result';
     if (/^\/api\/v1\/sms\/events\/birthday\/\d+\/send$/.test(path)) return 'setup';
     if (/^\/api\/v1\/sms\/events\/result-ready\/(?:workspace|preview|send|history)$/.test(path)) return 'result';
     if (/\/transaction\/result\/ready\/|\/events\/trigger\/send\/result-ready$|\/events\/get\/(?:result-ready\/result-sent|sent-result-ready-message)$/.test(path)) return 'result';

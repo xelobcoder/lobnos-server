@@ -62,12 +62,16 @@ export class PrimesmsEventsController {
           const tenantId = Number(req.query.tenantId);
           const eventCode = req.body?.eventCode;
           const referenceId = Number(req.body?.referenceId);
+          const recipientPosition = req.body?.recipientPosition === undefined ? undefined : Number(req.body.recipientPosition);
           if (!actor) return res.status(401).json({ success: false, error: 'Authentication required' });
           if (!Number.isSafeInteger(tenantId) || tenantId <= 0 || tenantId !== Number(actor.tenantId)) {
                return res.status(403).json({ success: false, error: 'SMS tenant mismatch' });
           }
           if (!Number.isSafeInteger(referenceId) || referenceId <= 0) {
                return res.status(400).json({ success: false, error: 'Invalid event reference' });
+          }
+          if (recipientPosition !== undefined && (!Number.isSafeInteger(recipientPosition) || recipientPosition < 0)) {
+               return res.status(400).json({ success: false, error: 'Invalid recipient reference' });
           }
           if (eventCode !== 'HOLIDAY_GREETING_SMS' && eventCode !== 'CRITICAL_VALUES_SMS') {
                return res.status(400).json({ success: false, error: 'This event does not support manual triggering' });
@@ -76,7 +80,7 @@ export class PrimesmsEventsController {
           try {
                const events = new PrimeEventsSMSDataSource(tenantId);
                if (eventCode === 'HOLIDAY_GREETING_SMS') {
-                    const result = await events.patientHolidayGreetingEvent(tenantId, referenceId, actor.employeeid);
+                    const result = await events.patientHolidayGreetingEvent(tenantId, referenceId, actor.employeeid, ...(recipientPosition === undefined ? [] : [recipientPosition]));
                     if (result?.status !== 'success') {
                          return res.status(409).json({ success: false, error: 'Holiday greeting was not queued. Check SMS activation, event settings and the patient contact.' });
                     }
@@ -89,7 +93,7 @@ export class PrimesmsEventsController {
                          return res.status(404).json({ success: false, error: 'Test order not found' });
                     }
                     await assertCriticalRelease(connection, referenceId, 'release');
-                    const result = await events.criticalValuesEvent(tenantId, referenceId, actor.employeeid);
+                    const result = await events.criticalValuesEvent(tenantId, referenceId, actor.employeeid, ...(recipientPosition === undefined ? [] : [recipientPosition]));
                     if (result?.status !== 'success') {
                          return res.status(409).json({ success: false, error: 'Critical-value SMS was not queued. Verify the approved critical result, release actions, and SMS activation.' });
                     }

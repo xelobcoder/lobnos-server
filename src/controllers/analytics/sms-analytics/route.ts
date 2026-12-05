@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { handleOverLoad } from '../../../hooks/helper';
 import { retryFailedTransactionHandler } from '../../sms/primesms/RetryFailedSms';
 import { PrimeSmsAnalyticsController } from '../../sms/primesms/PrimeSmsAnalyticsController';
-import { sendEventSmsPaymentHandler, getClientResultReadySentcount, sendResultReadyEvent, getSentResultReadyMessage } from '../../sms/primesms/SmsEventsTriggersHandler';
+import { sendEventSmsPaymentHandler, sendPatientBillingSmsHandler, getClientResultReadySentcount, sendResultReadyEvent, getSentResultReadyMessage } from '../../sms/primesms/SmsEventsTriggersHandler';
 import { getResultReadySmsWorkspace, previewResultReadySms, sendSelectedResultReadySms, getResultReadySmsHistory } from '../../sms/primesms/ResultReadySmsHandlers';
 
 const router = Router();
@@ -27,6 +27,7 @@ router.post('/api/v1/sms/events/result-ready/preview', handleOverLoad(previewRes
 router.post('/api/v1/sms/events/result-ready/send', handleOverLoad(sendSelectedResultReadySms));
 router.get('/api/v1/sms/events/result-ready/history', handleOverLoad(getResultReadySmsHistory));
 router.get('/api/v1/sms/events/trigger/payment-made', handleOverLoad(sendEventSmsPaymentHandler));
+router.post('/api/v1/sms/events/trigger/billing', handleOverLoad(sendPatientBillingSmsHandler));
 router.get('/api/v1/sms/events/trigger/send/result-ready', handleOverLoad(sendResultReadyEvent));
 router.get('/api/v1/sms/events/get/result-ready/result-sent', handleOverLoad(getClientResultReadySentcount));
 router.get('/api/v1/sms/events/get/sent-result-ready-message', handleOverLoad(getSentResultReadyMessage));

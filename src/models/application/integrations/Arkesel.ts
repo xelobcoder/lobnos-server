@@ -34,6 +34,8 @@ function safeValidationMessage(value: unknown): string | undefined {
 }
 
 const SMS_ENDPOINTS = new Set(['/api/v2/sms/send', '/api/v2/sms/template/send']);
+const SMS_REQUEST_FIELDS = new Set(['sender', 'message', 'recipients', 'callback_url', 'scheduled_date', 'sandbox', 'use_case']);
+const SMS_VALIDATION_FIELDS = new Set(['sender', 'message', 'recipient', 'recipients', 'to', 'callback_url', 'scheduled_date', 'sandbox', 'use_case']);
 const PROVIDER_ERROR_MESSAGES: Record<number, string> = {
     401: 'Arkesel credentials were rejected',
     402: 'Arkesel balance is insufficient',
@@ -42,7 +44,39 @@ const PROVIDER_ERROR_MESSAGES: Record<number, string> = {
     429: 'Arkesel rate limit reached; try later',
 };
 
-function logSmsProviderResponse(endpoint: string, httpStatus: number | null, result?: any, fallbackMessage?: string): void {
+function safeSmsRequestSummary(data?: object): Record<string, unknown> | undefined {
+    if (!data || typeof data !== 'object') return undefined;
+    const request = data as Record<string, unknown>;
+    const fields = Object.keys(request).filter(field => SMS_REQUEST_FIELDS.has(field)).sort();
+    return {
+        fields,
+        senderLength: typeof request.sender === 'string' ? request.sender.length : null,
+        messageLength: typeof request.message === 'string' ? Array.from(request.message).length : null,
+        recipientCount: Array.isArray(request.recipients) ? request.recipients.length : null,
+        callbackUrlPresent: typeof request.callback_url === 'string',
+    };
+}
+
+function safeSmsValidationFields(result?: any): string[] {
+    const fields = new Set<string>();
+    const errors = result?.errors;
+    if (errors && typeof errors === 'object' && !Array.isArray(errors)) {
+        for (const field of Object.keys(errors)) {
+            const root = field.split('.')[0];
+            if (SMS_VALIDATION_FIELDS.has(root)) fields.add(field);
+        }
+    }
+    if (typeof result?.message === 'string') {
+        const pattern = /\b(sender|message|recipient|recipients(?:\.\d+)?|to|callback_url|scheduled_date|sandbox|use_case)\b(?=\s+`?field\b)/gi;
+        for (const match of result.message.matchAll(pattern)) {
+            const field = match[1].toLowerCase();
+            if (SMS_VALIDATION_FIELDS.has(field.split('.')[0])) fields.add(field);
+        }
+    }
+    return [...fields].sort();
+}
+
+function logSmsProviderResponse(endpoint: string, httpStatus: number | null, result?: any, fallbackMessage?: string, requestData?: object): void {
     if (!SMS_ENDPOINTS.has(endpoint)) return;
     const code = Number(result?.code) || httpStatus || 0;
     const status = result?.status === 'success' || result?.status === 'error' ? result.status : 'unknown';
@@ -65,6 +99,10 @@ function logSmsProviderResponse(endpoint: string, httpStatus: number | null, res
         providerStatus: status,
         providerCode: code,
         providerMessage: message,
+        ...(httpStatus === 422 ? {
+            requestSummary: safeSmsRequestSummary(requestData),
+            validationFields: safeSmsValidationFields(result),
+        } : {}),
         providerDataType: Array.isArray(data) ? 'array' : data === null ? 'null' : typeof data,
         providerDataCount: Array.isArray(data) ? data.length : null,
         providerDataFields,
@@ -108,10 +146,10 @@ export class SmsService {
 
             let result: any;
             try { result = await response.json(); } catch {
-                logSmsProviderResponse(endpoint, response.status, undefined, 'Provider returned an unreadable response');
+                logSmsProviderResponse(endpoint, response.status, undefined, 'Provider returned an unreadable response', data);
                 return {status:'error',code:response.status || 500,uncertain:true,message:'Provider returned an unreadable response; check acceptance before retrying'};
             }
-            logSmsProviderResponse(endpoint, response.status, result);
+            logSmsProviderResponse(endpoint, response.status, result, undefined, data);
             if (!response.ok || result?.status === 'error') {
                 const code = Number(result?.code) || response.status;
                 const missingContactGroup = endpoint === '/api/v2/contacts' && response.status === 422 && /^the group name provided does not exist!?$/i.test(String(result?.message || '').trim());

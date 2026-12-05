@@ -19,7 +19,13 @@ type ReadyTest = {
      ascensionid: number; testid: number; name: string; resultEntryEnd: string | null;
      status: ResultState; reason: string | null; revision: number;
 };
-export type ResultReadySmsInput = { ascensionids: number[]; message?: string };
+export type ResultReadySmsInput = { ascensionids: number[]; message?: string; recipientPosition?: number };
+export type ResultReadySmsContact = {
+     position: number;
+     phone: string;
+     relationship: string;
+     contactName: string | null;
+};
 const dateString = (value: Date | string | null | undefined) => value == null ? null : value instanceof Date ? value.toISOString() : String(value);
 const clean = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
@@ -36,14 +42,28 @@ export class ResultReadySmsService {
           if (!bill || (!roleAllowed(actor.role, ['admin']) && (actor.branch == null || Number(bill.branchid) !== Number(actor.branch))))
                smsFailure('Billing record not found', 404);
           if (patientid != null && Number(bill.patientid) !== patientid) smsFailure('Patient does not belong to this bill', 404);
-          const patient = await db('new_patients').where({ patientid: bill.patientid }).first('patientid', 'firstname', 'middlename', 'lastname', 'mobile_number');
+          const patient = await db('new_patients').where({ patientid: bill.patientid })
+               .first('patientid', 'firstname', 'middlename', 'lastname', 'mobile_number', 'contactpointer');
           if (!patient) smsFailure('Patient record not found', 404);
           return { patientid: Number(patient.patientid), name: clean([patient.firstname, patient.middlename, patient.lastname].filter(Boolean).join(' ')),
-               firstname: clean(patient.firstname), phone: normalizeSmsPhone(patient.mobile_number) };
+               firstname: clean(patient.firstname),
+               phone: patient.contactpointer === 'relative' ? null : normalizeSmsPhone(patient.mobile_number) };
      }
 
      private async snapshot(db: Knex, actor: AuthUser, billingid: number, locking = false, patientid?: number) {
           const patient = await this.bill(db, actor, billingid, patientid);
+          let contactsQuery = db('patient_phone_contacts').where({ patient_id: patient.patientid }).orderBy('position');
+          if (locking) contactsQuery = contactsQuery.forUpdate();
+          const smsContacts: ResultReadySmsContact[] = (await contactsQuery.select('position', 'phone', 'relationship', 'contact_name'))
+               .flatMap((contact: any) => {
+                    const phone = normalizeSmsPhone(contact.phone);
+                    return phone ? [{
+                         position: Number(contact.position),
+                         phone,
+                         relationship: clean(contact.relationship) || 'other',
+                         contactName: clean(contact.contact_name) || null,
+                    }] : [];
+               });
           let ordersQuery = db<TestRow>('test_ascension').where({ billingid }).orderBy('id');
           if (locking) ordersQuery = ordersQuery.forUpdate();
           const orders = await ordersQuery.select('id', 'testid', 'resultEntryEnd');
@@ -81,8 +101,9 @@ export class ResultReadySmsService {
           const activated = await isSmsActive(this.tenantId);
           const eventActive = Number(event?.active) === 1;
           const smsUnavailableReason = !activated ? 'SMS is not activated for this facility'
-               : !eventActive ? 'The result-ready SMS event is disabled' : !patient.phone ? 'The patient has no valid saved SMS number' : null;
-          return { billingid, patient, tests, smsAvailable: !smsUnavailableReason, smsUnavailableReason };
+               : !eventActive ? 'The result-ready SMS event is disabled'
+                    : !patient.phone && !smsContacts.length ? 'The patient has no valid saved phone contacts' : null;
+          return { billingid, patient: { ...patient, smsContacts }, tests, smsAvailable: !smsUnavailableReason, smsUnavailableReason };
      }
 
      async workspace(actor: AuthUser, billingid: number, patientid?: number) {
@@ -96,6 +117,15 @@ export class ResultReadySmsService {
                smsFailure('Select one or more distinct ordered tests');
           const snapshot = await this.snapshot(db, actor, billingid, locking);
           if (!snapshot.smsAvailable) smsFailure(snapshot.smsUnavailableReason!, 409);
+          let recipient: ResultReadySmsContact | { position: null; phone: string; relationship: 'self'; contactName: null };
+          if (snapshot.patient.phone) {
+               if (input.recipientPosition !== undefined) smsFailure('The primary contact is available. Refresh the workspace before selecting a recipient', 409);
+               recipient = { position: null, phone: snapshot.patient.phone, relationship: 'self', contactName: null };
+          } else {
+               const selectedContact = snapshot.patient.smsContacts.find(contact => contact.position === input.recipientPosition);
+               if (!selectedContact) smsFailure('Select a valid saved contact to receive this SMS', 409);
+               recipient = selectedContact;
+          }
           const selected = input.ascensionids.map(id => {
                const test = snapshot.tests.find(test => test.ascensionid === id);
                if (!test) smsFailure('A selected test does not belong to this bill', 404);
@@ -114,8 +144,10 @@ export class ResultReadySmsService {
           if (message.length > 1600) smsFailure('The message is too long. Select fewer tests or shorten the custom note');
           const ascensionids = selected.map(test => test.ascensionid);
           const fingerprint = createHash('sha256').update(JSON.stringify({ billingid, patientid: snapshot.patient.patientid,
-               phone: snapshot.patient.phone, message, tests: selected.map(test => [test.ascensionid, test.revision, test.resultEntryEnd]) })).digest('hex');
-          return { billingid, patientid: snapshot.patient.patientid, phone: snapshot.patient.phone!, message,
+               recipient: [recipient.position, recipient.phone, recipient.relationship, recipient.contactName],
+               message, tests: selected.map(test => [test.ascensionid, test.revision, test.resultEntryEnd]) })).digest('hex');
+          return { billingid, patientid: snapshot.patient.patientid, phone: recipient.phone, recipientPosition: recipient.position,
+               recipientRelationship: recipient.relationship, recipientName: recipient.contactName, message,
                ascensionids, testNames: names, pendingCount, fingerprint, ...smsMessageMetrics(message) };
      }
 

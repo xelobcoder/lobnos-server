@@ -17,18 +17,21 @@ export class BirthdayHandlers {
         if (!Number.isSafeInteger(patientId) || patientId <= 0) {
             return res.status(400).json({ success: false, error: 'Invalid patient ID' });
         }
+        const recipientPosition = req.body?.recipientPosition === undefined ? undefined : Number(req.body.recipientPosition);
+        if (recipientPosition !== undefined && (!Number.isSafeInteger(recipientPosition) || recipientPosition < 0)) {
+            return res.status(400).json({ success: false, error: 'Invalid recipient reference' });
+        }
 
         try {
             const connection = await KnexConnection(tenantId);
             const patient = await connection('new_patients')
                 .where({ patientid: patientId })
-                .whereNotNull('mobile_number')
                 .whereRaw("DATE_FORMAT(dob, '%m-%d') = DATE_FORMAT(CURDATE(), '%m-%d')")
                 .first('patientid');
-            if (!patient) return res.status(409).json({ success: false, error: 'SMS can only be sent to a patient with a saved number whose birthday is today' });
+            if (!patient) return res.status(409).json({ success: false, error: 'SMS can only be sent to a patient whose birthday is today' });
 
             const result = await new PrimeEventsSMSDataSource(tenantId)
-                .patientBirthDayMessageLogging(tenantId, patientId, actor.employeeid);
+                .patientBirthDayMessageLogging(tenantId, patientId, actor.employeeid, ...(recipientPosition === undefined ? [] : [recipientPosition]));
             if (result?.status !== 'success') {
                 return res.status(409).json({ success: false, error: 'Birthday SMS was not queued. Check facility SMS activation and event settings.' });
             }
